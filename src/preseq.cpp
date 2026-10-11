@@ -29,7 +29,6 @@ general and can be used for applications outside of DNA sequencing.
 int
 main(int argc, char *argv[]) {  // NOLINT(*-c-arrays)
   try {
-
     const std::span args(argv, argc);
 
     CLI::App app{"preseq: analyze DNA sequencing library complexity"};
