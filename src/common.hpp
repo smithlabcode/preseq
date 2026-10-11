@@ -13,11 +13,25 @@
 #include <numeric>
 #include <print>
 #include <random>
+#include <ranges>
 #include <span>
 #include <sstream>
 #include <stdexcept>
 #include <string>
 #include <vector>
+
+/// get n points at s and at natural number multiples of s
+[[nodiscard]] inline auto
+get_points(const auto n, const auto s) {
+  return std::views::iota(0, n) |
+         std::views::transform([&](const auto x) { return (x + 1) * s; }) |
+         std::ranges::to<std::vector>();
+}
+
+[[nodiscard]] inline constexpr auto
+as_frac(const auto a, const auto b) {
+  return static_cast<double>(a) / static_cast<double>(b);
+}
 
 [[nodiscard]] inline constexpr auto
 positive_integer(const double x) -> bool {
