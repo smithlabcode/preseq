@@ -4,6 +4,7 @@
 
 #include "cli_common.hpp"
 #include "common.hpp"
+#include "file_format.hpp"
 #include "load_data_for_complexity.hpp"
 
 #include <libpreseq.hpp>
@@ -28,8 +29,6 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
-
-// NOLINTBEGIN(*-narrowing-conversions)
 
 // bounding n_0
 auto
@@ -86,8 +85,7 @@ bound_pop_main(const std::span<char *> args) -> int {
     ->check(CLI::ExistingFile)
     ->check(CLI::ReadPermissions);
   app.add_option("-o,--output", outfile, "output file")
-    ->option_text("FILE")
-    ->check(CLI::WritePermissions);
+    ->option_text("FILE");
   app.add_option("-m,--max-points", max_num_points,
                  "max points in estimates by quadrature")
     ->option_text("INT")
@@ -107,21 +105,31 @@ bound_pop_main(const std::span<char *> args) -> int {
   }
   CLI11_PARSE(app, argc, argv);
 
-  const auto input_format = get_input_format_type(infile);
+  const auto [input_format, input_descr] = get_file_format(infile);
   if (is_unknown(input_format)) {
-    std::println("unknown input format");
+    std::println("error reading {}: {}", infile, input_descr);
     return EXIT_FAILURE;
   }
 
-  const auto [n_obs, counts_hist] = [&] {
-    if (is_hist(input_format))
+  if (verbose)
+    std::println("{}: {}\n"
+                 "reading data...",
+                 infile, input_descr);
+
+  const auto [n_observations, counts_hist] = [&] {
+    switch (input_format) {
+    case preseq::file_format::counts_histogram:
       return load_histogram(infile);
-    if (is_counts(input_format))
+    case preseq::file_format::counts:
       return load_counts(infile);
-    if (is_bam(input_format))
-      return load_counts_BAM_se(n_threads, infile);
-    //  if (is_bed(input_format))
-    return load_counts_bed_se(infile);
+    case preseq::file_format::bam:
+    case preseq::file_format::sam:
+      return load_counts_bam(n_threads, infile);
+    case preseq::file_format::bed:
+      return load_counts_bed(infile);
+    default:
+      throw std::runtime_error(std::format("bad format: {}", input_format));
+    }
   }();
 
   const double distinct_obs =
@@ -218,7 +226,7 @@ bound_pop_main(const std::span<char *> args) -> int {
   if (!outfile.empty() && !out)
     throw std::runtime_error("failed to open output file: " + outfile);
 
-  output["total_observations"] = n_obs;
+  output["total_observations"] = n_observations;
   output["distinct_observations"] = distinct_obs;
   output["max_count"] = std::size(counts_hist) - 1;
   output["observed_moments"] = measure_moments;
