@@ -4,6 +4,7 @@
 
 #include "cli_common.hpp"
 #include "common.hpp"
+#include "file_format.hpp"
 #include "load_data_for_complexity.hpp"
 
 #include <CLI11/CLI11.hpp>
@@ -24,8 +25,6 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
-
-// NOLINTBEGIN(*-narrowing-conversions)
 
 auto
 c_curve_main(const std::span<char *> args) -> int {
@@ -85,22 +84,30 @@ c_curve_main(const std::span<char *> args) -> int {
   }
   CLI11_PARSE(app, argc, argv);
 
-  const auto input_format = get_input_format_type(infile);
+  const auto [input_format, input_descr] = get_file_format(infile);
   if (is_unknown(input_format)) {
-    std::println("unknown input format");
+    std::println("error reading {}: {}", infile, input_descr);
     return EXIT_FAILURE;
   }
 
+  if (verbose)
+    std::println("{}: {}\n"
+                 "loading reads...",
+                 infile, input_descr);
+
   const auto [n_reads, counts_hist] = [&] {
     switch (input_format) {
-    case input_format_type::hist:
+    case preseq::file_format::counts_histogram:
       return load_histogram(infile);
-    case input_format_type::counts:
+    case preseq::file_format::counts:
       return load_counts(infile);
-    case input_format_type::bam:
-      return load_counts_BAM_se(n_threads, infile);
-    default:  // case input_format_type::vals:
-      return load_counts_bed_se(infile);
+    case preseq::file_format::bam:
+    case preseq::file_format::sam:
+      return load_counts_bam(n_threads, infile);
+    case preseq::file_format::bed:
+      return load_counts_bed(infile);
+    default:
+      throw std::runtime_error(std::format("bad format: {}", input_format));
     }
   }();
 
@@ -111,9 +118,8 @@ c_curve_main(const std::span<char *> args) -> int {
   const auto gt0 = [](const auto c) { return c > 0.0; };
   const auto distinct_counts = std::ranges::count_if(counts_hist, gt0);
   if (step_size > 0)
-    n_points =
-      static_cast<std::uint32_t>(static_cast<std::uint64_t>(n_total) /
-                                 static_cast<std::uint64_t>(step_size));
+    n_points = static_cast<std::uint32_t>(as_frac(n_total, step_size));
+
   if (verbose)
     std::print("TOTAL READS     = {}\n"
                "COUNTS_SUM      = {}\n"
@@ -140,16 +146,18 @@ c_curve_main(const std::span<char *> args) -> int {
     step_size_opt->empty()
       ? preseq::interpolate_distinct_points(counts_hist, n_points)
       : preseq::interpolate_distinct_step(counts_hist, step_size);
-  std::ofstream out(outfile);
-  if (!out)
-    throw std::runtime_error("failed to open output file: " + outfile);
-  std::println(out, "{}\t{}", "n_total", "n_distinct");
-  std::println(out, "{}\t{}", 0, 0);
-  std::ranges::for_each(interps, [&](const auto i) {
-    std::println(out, "{}\t{}", std::round(i.first), std::round(i.second));
+  using std::string_literals::operator""s;
+  const auto header = std::vector({
+    "N_TOTAL"s,
+    "N_DISTINCT"s,
   });
+  auto points = std::vector(1, 0.0);
+  auto estimates = std::vector(1, 0.0);
+  for (const auto &[p, v] : interps) {
+    points.emplace_back(p);
+    estimates.emplace_back(v);
+  }
+  write_complexity_curve(outfile, header, points, estimates);
 
   return EXIT_SUCCESS;
 }
-
-// NOLINTEND(*-narrowing-conversions)
