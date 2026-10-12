@@ -4,6 +4,7 @@
 
 #include "cli_common.hpp"
 #include "common.hpp"
+#include "file_format.hpp"
 #include "load_data_for_complexity.hpp"
 
 #include <CLI11/CLI11.hpp>
@@ -28,31 +29,28 @@
 auto
 pop_size_main(const std::span<char *> args) -> int {
   static constexpr auto cmd_name = "pop_size";
-  static constexpr auto max_iter_per_bootstrap = 100;
-  static constexpr auto n_desired_steps_default = 50;
+  static constexpr auto diagonal{0};
+  static constexpr auto max_extrap_default = 10'000'000'000.0;
   static constexpr auto max_terms_default = 100;
-  static constexpr auto default_max_extrap = 1'000'000'000LU;
-  static constexpr auto min_required_counts = 4LU;
-  static constexpr auto min_required_counts_error_message =
-    "max count before zero is less than min required count (4)";
-
-  const int argc = std::ssize(args);
-  auto argv = std::data(args);
+  static constexpr auto step_size_default = 1'000'000.0;
+  static constexpr auto n_bootstraps_default = 100;
+  static constexpr auto c_level_default = 0.95;
+  static constexpr auto min_required_counts = 4;
+  static const std::string min_required_counts_error_message =
+    std::format("max count before zero is less than min required count ({}) "
+                "duplicates removed",
+                min_required_counts);
 
   std::string outfile;
   std::string infile;
 
-  // NOLINTBEGIN(*-avoid-magic-numbers)
-  std::uint32_t max_terms{max_terms_default};
-  double max_extrap{};
-  std::uint64_t n_desired_steps{n_desired_steps_default};
-  std::uint64_t n_bootstraps = 100;
-  constexpr int diagonal{};
-  double c_level = 0.95;
-  std::uint32_t seed = 408;
-  // NOLINTEND(*-avoid-magic-numbers)
+  std::uint64_t max_terms{max_terms_default};
+  double max_extrap{max_extrap_default};
+  double step_size{step_size_default};
+  std::size_t n_bootstraps{n_bootstraps_default};
+  double c_level{c_level_default};
+  std::uint32_t seed{};
 
-  // flags
   bool verbose{};
   bool single_estimate{};
   bool allow_defects{};
@@ -60,66 +58,80 @@ pop_size_main(const std::span<char *> args) -> int {
   std::uint32_t n_threads{1};
 
   CLI::App app{pop_size_about_msg};
-  argv = app.ensure_utf8(argv);
+  auto argv = app.ensure_utf8(std::data(args));
   app.failure_message(
     [&](const CLI::App *a, const CLI::Error &b) -> std::string {
       return std::format("preseq command: {}\n", cmd_name) +
              CLI::FailureMessage::simple(a, b);
     });
   app.usage(std::format("Usage: preseq {} [OPTIONS]", cmd_name));
-  if (argc >= 2)
+  if (std::ssize(args) >= 2)
     app.footer(" ");  // DESCRIPTION
 
   // NOLINTBEGIN(cppcoreguidelines-avoid-magic-numbers)
   app.formatter(std::make_shared<preseq_formatter>());
   app.get_formatter()->column_width(24);
-  app.get_formatter()->long_option_alignment_ratio(0.2);
+  app.get_formatter()->long_option_alignment_ratio(0.20);
   // NOLINTEND(cppcoreguidelines-avoid-magic-numbers)
 
   // clang-format off
+  app.set_help_flag("-h,--help", "print a detailed help message and exit");
   app.add_option("INPUT", infile, "input file (hist/BED/BAM/SAM/values)")
     ->required()
     ->option_text(" ")
-    ->check(CLI::ExistingFile);
-    // ->check(CLI::ReadPermission)
-  app.add_option("-o,--output", outfile, "output file")
-    ->option_text("FILE");
-  app.add_option("-e,--extrap", max_extrap, "maximum extrapolation");
-  app.add_option("-s,--steps", n_desired_steps, "number of steps");
+    ->check(CLI::ExistingFile)
+    ->check(CLI::ReadPermissions);
+  app.add_option("-o,--output", outfile, "output filename (directory must exist)")
+    ->option_text("FILE")
+    ->required();
+  app.add_option("-e,--extrap", max_extrap, "maximum extrapolation (must be integer)")
+    ->option_text("INT")
+    ->check(CLI::PositiveNumber);
+  app.add_option("-s,--step", step_size, "extrapolation step size");
   app.add_option("-n,--boots", n_bootstraps, "number of bootstraps");
-  app.add_option("-c,--ci-level", c_level, "level for confidence intervals");
+  app.add_option("-c,--cval", c_level, "level for confidence intervals");
   app.add_option("-x,--terms", max_terms, "maximum terms in estimator");
   app.add_option("-r,--seed", seed, "seed for random number generator");
   app.add_flag("-q,--quick", single_estimate, "no bootstraps for confidence intervals");
-  app.add_flag("-D,--defects", allow_defects, "no testing for defects");
+  app.add_flag("-d,--defects", allow_defects, "no testing for defects");
   app.add_flag("-v,--verbose", verbose, "print more info");
   // clang-format on
 
-  if (argc < 3) {
+  if (std::ssize(args) < 2) {
     std::println("{}", app.help());
     return EXIT_SUCCESS;
   }
-  CLI11_PARSE(app, argc, argv);
+  CLI11_PARSE(app, std::ssize(args), argv);
 
-  const auto input_format = get_input_format_type(infile);
+  if (!positive_integer(max_extrap)) {
+    std::println("not integer: {}", max_extrap);
+    return EXIT_FAILURE;
+  }
+
+  const auto [input_format, input_descr] = get_file_format(infile);
   if (is_unknown(input_format)) {
-    std::println("unknown input format");
+    std::println("error reading {}: {}", infile, input_descr);
     return EXIT_FAILURE;
   }
 
   if (verbose)
-    std::println("INPUT FORMAT: {}", to_string(input_format));
+    std::println("{}: {}\n"
+                 "reading data...",
+                 infile, input_descr);
 
-  const auto [n_reads, counts_hist] = [&] {
+  const auto [n_observations, counts_hist] = [&] {
     switch (input_format) {
-    case input_format_type::hist:
+    case preseq::file_format::counts_histogram:
       return load_histogram(infile);
-    case input_format_type::counts:
+    case preseq::file_format::counts:
       return load_counts(infile);
-    case input_format_type::bam:
-      return load_counts_BAM_se(n_threads, infile);
-    default:  // case input_format_type::vals:
-      return load_counts_bed_se(infile);
+    case preseq::file_format::bam:
+    case preseq::file_format::sam:
+      return load_counts_bam(n_threads, infile);
+    case preseq::file_format::bed:
+      return load_counts_bed(infile);
+    default:
+      throw std::runtime_error(std::format("bad format: {}", input_format));
     }
   }();
 
@@ -132,11 +144,11 @@ pop_size_main(const std::span<char *> args) -> int {
   max_terms = std::min(max_terms, first_zero - 1);
   max_terms = max_terms - (max_terms % 2 == 1);
   if (max_extrap == 0.0)
-    max_extrap = default_max_extrap * distinct_reads;
+    max_extrap = max_extrap_default * distinct_reads;
 
-  const auto step_size =
-    (max_extrap - distinct_reads) / static_cast<double>(n_desired_steps);
-
+  /// ADS: need logic for this
+  // const auto step_size = as_frac(max_extrap - distinct_reads,
+  // n_desired_steps);
   const auto distinct_counts =
     std::ranges::count_if(counts_hist, [](const auto x) { return x > 0.0; });
 
@@ -147,7 +159,7 @@ pop_size_main(const std::span<char *> args) -> int {
                  "MAX COUNT       = {}"
                  "COUNTS OF 1     = {}"
                  "MAX TERMS       = {}",
-                 n_reads,             //
+                 n_observations,      //
                  distinct_reads,      //
                  distinct_counts,     //
                  distinct_counts,     //
@@ -193,7 +205,7 @@ pop_size_main(const std::span<char *> args) -> int {
     if (verbose)
       std::println("[BOOTSTRAPPING HISTOGRAM]");
 
-    const std::uint64_t max_iter = max_iter_per_bootstrap * n_bootstraps;
+    const std::uint64_t max_iter = 100 * n_bootstraps;
     const auto cfa = preseq::cfa_t{
       .max_terms = max_terms,
       .diagonal = diagonal,
