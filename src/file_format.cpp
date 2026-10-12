@@ -34,7 +34,8 @@ get_file_format(const std::string &filename)
     return {preseq::file_format::sam, descr};
   if (fmt->format == bed)
     return {preseq::file_format::bed, descr};
-  if (fmt->format == unknown_format) {
+  if (fmt->category == unknown_category) {
+    // ADS: this seems like it might not always be 'format' is 'unknown'
     static constexpr auto max_lines = 10;
     std::uint32_t n_lines{};
     std::uint32_t hist_count_1{};
@@ -45,7 +46,7 @@ get_file_format(const std::string &filename)
     bool counts_ok{true};
     std::ifstream in(filename);
     std::string line;
-    while (std::getline(in, line) && n_lines < max_lines) {
+    while (std::getline(in, line) && n_lines++ < max_lines) {
       std::istringstream iss(line);
       if (!(iss >> hist_count_1 >> hist_count_2))
         counts_histogram_ok = false;
