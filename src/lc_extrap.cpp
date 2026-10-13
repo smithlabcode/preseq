@@ -4,6 +4,7 @@
 
 #include "cli_common.hpp"
 #include "common.hpp"
+#include "file_format.hpp"
 #include "load_data_for_complexity.hpp"
 
 #include <CLI11/CLI11.hpp>
@@ -23,181 +24,193 @@
 #include <string>
 #include <vector>
 
-[[nodiscard]] static auto
-get_points(const auto n, const auto s) {
-  return std::views::iota(0, n) |
-         std::views::transform([&](const auto x) { return (x + 1) * s; }) |
-         std::ranges::to<std::vector>();
-}
+constexpr auto lc_extrap_footer_msg =
+  R"(This is the approach described in Daley & Smith (2013). The method applies
+rational function approximation via continued fractions with the original goal
+of estimating the number of distinct reads that a sequencing library would yield
+upon deeper sequencing.  This method has been used for many different purposes
+since then.
+)";
+
+namespace lc_extrap_defaults {
+static constexpr auto c_level = 0.90;
+static constexpr auto max_extrap = 10'000'000'000LU;
+static constexpr auto max_terms = 20;
+static constexpr auto max_terms_max = 100;
+static constexpr auto n_bootstraps = 100;
+static constexpr auto n_bootstraps_max = 10'000;
+static constexpr auto n_points = 1'000LU;
+static constexpr auto step_size = 1'000'000UL;
+static constexpr auto max_step_size = 100'000'000UL;
+static constexpr auto max_fold_extrap = 100.0;
+}  // namespace lc_extrap_defaults
 
 auto
 lc_extrap_main(const std::span<char *> args) -> int {
   using std::string_literals::operator""s;
   static constexpr auto cmd_name = "lc_extrap";
-  static constexpr auto max_extrap_default = 10'000'000'000.0;
-  static const std::size_t min_required_counts = 4;
-  static const std::string min_required_counts_error_message =
-    std::format("max count before zero is less than min required count ({}) "
-                "duplicates removed",
-                min_required_counts);
-
-  const int argc = std::ssize(args);
-  auto argv = std::data(args);
+  static constexpr auto epsilon = std::numeric_limits<double>::epsilon();
+  static constexpr auto diagonal{0};
+  static constexpr auto min_required_counts = 4;
+  static constexpr auto min_required_counts_error_message =
+    R"""(max count before zero is les than min required count (4), sample not
+sufficiently deep or duplicates removed)""";
+  static constexpr auto saturation_error_message =
+    R"(Saturation expected at 2x initial sample size. Unable to extrapolate.)";
 
   std::string outfile;
-  std::string input_file_name;
+  std::string infile;
 
-  // NOLINTBEGIN(*-avoid-magic-numbers)
-  constexpr int diagonal{0};
-  std::uint32_t orig_max_terms{100};
-  double max_extrap{max_extrap_default};
-  double step_size{1e6};
-  std::size_t n_bootstraps{100};
-  double c_level{0.95};
-  std::uint32_t seed{408};
-  // NOLINTEND(*-avoid-magic-numbers)
+  std::uint64_t max_terms{lc_extrap_defaults::max_terms};
+  double max_extrap{lc_extrap_defaults::max_extrap};
+  double step_size{lc_extrap_defaults::step_size};
+  std::size_t n_bootstraps{lc_extrap_defaults::n_bootstraps};
+  std::uint64_t n_points{lc_extrap_defaults::n_points};
+  double c_level{lc_extrap_defaults::c_level};
+  std::uint32_t seed{};
 
   bool verbose{};
   bool single_estimate{};
   bool allow_defects{};
 
-  std::uint32_t n_threads{1};
+  [[maybe_unused]] constexpr std::uint32_t n_threads{1};
 
-  CLI::App app{lc_extrap_about_msg};
-  argv = app.ensure_utf8(argv);
-  app.failure_message(
-    [&](const CLI::App *a, const CLI::Error &b) -> std::string {
-      return std::format("preseq command: {}\n", cmd_name) +
-             CLI::FailureMessage::simple(a, b);
-    });
-  app.usage(std::format("Usage: preseq {} [OPTIONS]", cmd_name));
-  if (argc >= 2)
-    app.footer(lc_extrap_footer_msg);
-
-  // NOLINTBEGIN(cppcoreguidelines-avoid-magic-numbers)
-  app.formatter(std::make_shared<preseq_formatter>());
-  app.get_formatter()->column_width(22);
-  app.get_formatter()->long_option_alignment_ratio(0.2);
-  // NOLINTEND(cppcoreguidelines-avoid-magic-numbers)
+  CLI::App app;
+  setup_app(app, lc_extrap_about_msg, cmd_name,
+            std::ssize(args) > 1 ? lc_extrap_footer_msg : ""s,  //
+            22, 0.20);  // NOLINT(cppcoreguidelines-avoid-magic-numbers)
 
   // clang-format off
-  app.require_subcommand(0);
-  app.add_option("INPUT", input_file_name, "input file (hist/BED/BAM/SAM/values)")
+  app.set_help_flag("-h,--help", "print a detailed help message and exit");
+  app.add_option("INPUT", infile, "input file (hist/BED/BAM/SAM/values)")
     ->required()
     ->option_text(" ")
-    ->check(CLI::ExistingFile);
-  // ->check(CLI::ReadPermission);
+    ->check(CLI::ExistingFile)
+    ->check(CLI::ReadPermissions);
   app.add_option("-o,--output", outfile, "output filename (directory must exist)")
     ->option_text("FILE")
     ->required();
-  // ->check(CLI::WritePermission)
-  app.add_option("-e,--extrap", max_extrap, "maximum extrapolation (must be integer)")
-    ->option_text("INT")
-    ->check(CLI::PositiveNumber);
-  app.add_option("-s,--step", step_size, "extrapolation step size");
-  app.add_option("-n,--boots", n_bootstraps, "number of bootstraps");
-  app.add_option("-c,--cval", c_level, "level for confidence intervals");
-  app.add_option("-x,--terms", orig_max_terms, "maximum terms in estimator");
-  app.add_option("-r,--seed", seed, "seed for random number generator");
-  app.add_flag("-q,--quick", single_estimate, "no bootstraps for confidence intervals");
-  app.add_flag("-D,--defects", allow_defects, "no testing for defects");
+  app.add_option("-e,--extrap", max_extrap, "max extrap in reads (default: 100x data size)")
+    ->option_text("UINT")
+    ->check(CLI::Range(1LU, lc_extrap_defaults::max_extrap))
+    ->check(CLI::PositiveNumber)
+    ->capture_default_str()
+    ->transform(size_from_units);
+  const auto step_size_opt =
+    app.add_option("-s,--step", step_size, "extrapolation step size (in reads)")
+    ->option_text("UINT")
+    ->check(CLI::Range(1LU, lc_extrap_defaults::max_step_size))
+    ->check(CLI::PositiveNumber)
+    ->capture_default_str()
+    ->transform(size_from_units);
+  app.add_option("-p,--points", n_points, "number of estimation points (excludes step size)")
+    ->option_text("UINT")
+    ->excludes(step_size_opt);
+  app.add_option("-n,--boots", n_bootstraps, "number of bootstraps for confidence interval")
+    ->option_text(std::format("[{}]", lc_extrap_defaults::n_bootstraps))
+    ->check(CLI::Range(1, lc_extrap_defaults::n_bootstraps_max));
+  const auto c_level_opt =
+  app.add_option("-c,--cval", c_level, "level for confidence intervals (0.5 to 1.0)")
+    ->option_text(std::format("[{}]", lc_extrap_defaults::c_level))
+    ->check(CLI::Range(0.5, 1.0 - epsilon));
+  app.add_option("-x,--terms", max_terms, "maximum terms in estimator (1 to 100)")
+    ->option_text(std::format("[{}]", lc_extrap_defaults::max_terms))
+    ->check(CLI::Range(1, lc_extrap_defaults::max_terms_max));
+  app.add_option("-r,--seed", seed, "random number seed (default: no seed)")
+    ->option_text(" ");
+  app.add_flag("-q,--quick", single_estimate, "no bootstraps (no confidence intervals)")
+    ->option_text(" ")
+    ->excludes(c_level_opt);
+  app.add_flag("-d,--defects", allow_defects, "allow defects in estimators");
   app.add_flag("-v,--verbose", verbose, "print more info");
-  app.set_help_flag("-h,--help", "print a detailed help message and exit");
   // clang-format on
 
-  if (argc < 2) {
+  if (std::ssize(args) < 2) {
     std::println("{}", app.help());
     return EXIT_SUCCESS;
   }
-  CLI11_PARSE(app, argc, argv);
+  CLI11_PARSE(app, std::ssize(args), app.ensure_utf8(std::data(args)));
 
-  const auto input_format = get_input_format_type(input_file_name);
+  const auto [input_format, input_descr] = get_file_format(infile);
   if (is_unknown(input_format)) {
-    std::println("unknown input format");
+    std::println("error reading {}: {}", infile, input_descr);
     return EXIT_FAILURE;
   }
 
   if (verbose)
-    std::println("INPUT FORMAT: {}", to_string(input_format));
+    std::println("{}: {}\n"
+                 "loading reads...",
+                 infile, input_descr);
 
-  const auto [n_reads, counts_hist] = [&] {
+  const auto [n_observations, counts_hist] = [&] {
+    using preseq::file_format;
     switch (input_format) {
-    case input_format_type::hist:
-      return load_histogram(input_file_name);
-    case input_format_type::counts:
-      return load_counts(input_file_name);
-    case input_format_type::bam:
-      return load_counts_BAM_se(n_threads, input_file_name);
-    default:  // case input_format_type::vals:
-      return load_counts_bed_se(input_file_name);
+    case file_format::counts_histogram:
+      return load_histogram(infile);
+    case file_format::counts:
+      return load_counts(infile);
+    case file_format::bam:
+    case file_format::sam:
+      return load_counts_bam(n_threads, infile);
+    case file_format::bed:
+      return load_counts_bed(infile);
+    default:
+      throw std::runtime_error(std::format("bad format: {}", input_format));
     }
   }();
-
-  const auto max_observed_count = std::size(counts_hist) - 1;
-  const double distinct_reads =
-    std::reduce(std::cbegin(counts_hist), std::cend(counts_hist));
-
-  // make sure the max terms is at most one less than the first zero
-  const auto first_zero = preseq::get_first_zero(counts_hist);
-  orig_max_terms = std::min(orig_max_terms, first_zero - 1);
-  orig_max_terms = orig_max_terms - (orig_max_terms % 2 == 1);
-
-  const auto distinct_counts =
-    std::ranges::count_if(counts_hist, [](const double x) { return x > 0.0; });
-
-  if (verbose)
-    std::print("TOTAL READS     = {}\n"
-               "DISTINCT READS  = {}\n"
-               "DISTINCT COUNTS = {}\n"
-               "MAX COUNT       = {}\n"
-               "COUNTS OF 1     = {}\n"
-               "MAX TERMS       = {}\n",
-               n_reads,             //
-               distinct_reads,      //
-               distinct_counts,     //
-               max_observed_count,  //
-               counts_hist[1],      //
-               orig_max_terms);
-
   // check to make sure library is not overly saturated
   const double two_fold_extrap = preseq::good_toulmin_2x(counts_hist);
   if (two_fold_extrap < 0.0)
-    throw std::runtime_error(
-      "Saturation expected at double initial sample size. "
-      "Unable to extrapolate.");
-
+    throw std::runtime_error(saturation_error_message);
   // check that min required count is satisfied
-  if (orig_max_terms < min_required_counts)
+  max_terms = preseq::get_max_terms(counts_hist, max_terms);
+  if (std::cmp_less(max_terms, min_required_counts))
     throw std::runtime_error(min_required_counts_error_message);
 
-  if (verbose)
-    std::println("[ESTIMATING YIELD CURVE]");
+  if (max_extrap == 0)
+    max_extrap = n_observations * lc_extrap_defaults::max_fold_extrap;
+  if (step_size_opt->empty())
+    step_size = max_extrap / n_points;
+
+  if (verbose) {
+    const double distinct_obs =
+      std::reduce(std::cbegin(counts_hist), std::cend(counts_hist));
+    const auto distinct_counts = std::ranges::count_if(
+      counts_hist, [](const double x) { return x > 0.0; });
+    std::println("data characteristics");
+    std::println("  total reads:     {}\n"
+                 "  distinct reads:  {}\n"
+                 "  reads seen once: {}\n"
+                 "  distinct counts: {}\n"
+                 "  max count:       {}\n",
+                 n_observations,               //
+                 distinct_obs,                 //
+                 counts_hist[1],               //
+                 distinct_counts,              //
+                 std::size(counts_hist) - 1);  // max_observed_count
+  }
 
   if (single_estimate) {
-    auto estimates =
-      preseq::extrapolate_once(counts_hist, orig_max_terms, diagonal,
-                               allow_defects, step_size, max_extrap);
+    if (verbose)
+      std::println("estimating yield curve...");
+    auto estimates = preseq::extrapolate_once(
+      counts_hist, max_terms, diagonal, allow_defects, step_size, max_extrap);
     if (estimates.empty())
       throw std::runtime_error("single estimate failed; run in full mode");
-
     auto points = get_points(std::ssize(estimates), step_size);
-
     points.insert(std::cbegin(points), 0.0);
     estimates.insert(std::cbegin(estimates), 0.0);
-
     const auto header = std::vector({
       "TOTAL_READS"s,
       "EXPECTED_DISTINCT"s,
     });
-
     write_complexity_curve(outfile, header, points, estimates);
   }
   else {
-    if (verbose)
-      std::println("[BOOTSTRAPPING HISTOGRAM]");
-    const std::size_t max_iter = 100 * n_bootstraps;
+    static constexpr auto max_iter_per_boot = 10;
+    const auto max_iter = max_iter_per_boot * n_bootstraps;
     const auto cfa = preseq::cfa_t{
-      .max_terms = orig_max_terms,
+      .max_terms = max_terms,
       .diagonal = diagonal,
       .allow_defects = allow_defects,
       .rng_seed = seed,
@@ -206,30 +219,24 @@ lc_extrap_main(const std::span<char *> args) -> int {
       .step_size = step_size,
       .max_extrap = max_extrap,
     };
-    auto bootstrap_estimates = preseq::extrapolate_bootstrap(cfa, counts_hist);
-    if (verbose)
-      std::println("[COMPUTING CONFIDENCE INTERVALS]");
-    auto [medians, lower_ci, upper_ci] =
-      median_and_ci_md(bootstrap_estimates, c_level);
-    if (verbose)
-      std::println("[WRITING OUTPUT]");
-
+    if (verbose) {
+      std::println("continued fraction approximation parameters:\n{}", cfa);
+      std::println("estimating confidence intervals...");
+    }
+    auto boots = preseq::extrapolate_bootstrap(cfa, counts_hist);
+    auto [medians, low_ci, high_ci] = median_and_ci_md(boots, c_level);
     auto points = get_points(std::ssize(medians), step_size);
-
     points.insert(std::cbegin(points), 0.0);
     medians.insert(std::cbegin(medians), 0.0);
-    lower_ci.insert(std::cbegin(lower_ci), 0.0);
-    upper_ci.insert(std::cbegin(upper_ci), 0.0);
-
-    const auto header = std::vector({
-      "TOTAL_READS"s,
-      "EXPECTED_DISTINCT"s,
-      std::format("LOWER_{}CI", c_level),
-      std::format("UPPER_{}CI", c_level),
-    });
-
-    write_complexity_curve(outfile, header, points, medians, lower_ci,
-                           upper_ci);
+    low_ci.insert(std::cbegin(low_ci), 0.0);
+    high_ci.insert(std::cbegin(high_ci), 0.0);
+    const auto header = std::vector{{
+      "TOTAL_BASES"s,
+      "EXPECTED_COVERED_BASES"s,
+      std::format("LOWER_{}CI", 100.0 * c_level),
+      std::format("UPPER_{}CI", 100.0 * c_level),
+    }};
+    write_complexity_curve(outfile, header, points, medians, low_ci, high_ci);
   }
 
   return EXIT_SUCCESS;
