@@ -4,6 +4,7 @@
 
 #include "cli_common.hpp"
 #include "common.hpp"
+#include "file_format.hpp"
 #include "load_data_for_complexity.hpp"
 
 #include <CLI11/CLI11.hpp>
@@ -22,106 +23,76 @@
 #include <string>
 #include <vector>
 
+static constexpr auto gc_extrap_footer_msg =
+  R"(This approach is described in Daley & Smith (2014). The method is the same as
+for lc_extrap: using rational function approximation to a power-series
+expansion for the number of "unobserved" bases in the initial sample. The
+gc_extrap method is adapted to deal with individual nucleotides rather than
+distinct reads.)";
+
 static auto
-write_output(const std::string &outfile,          //
-             const std::uint32_t bin_size,        //
-             const std::uint32_t base_step_size,  //
-             const std::vector<double> &coverage_estimates) {
-  std::ofstream out(outfile);
-  if (!out)
-    throw std::runtime_error("failed to open output file: " + outfile);
-  std::println(out, "TOTAL_BASES\tEXPECTED_DISTINCT");
-  std::println(out, "0\t0");
-  for (auto i = 0LU; i < std::size(coverage_estimates); ++i)
-    std::println(out, "{}\t{}",
-                 static_cast<std::uint64_t>((i + 1) * base_step_size),
-                 coverage_estimates[i] * bin_size);
+mult_all(const auto x, auto &&v) {
+  std::ranges::transform(v, std::begin(v), [x](const auto a) { return x * a; });
 }
 
-// ADS: functions same, header different (above and this one)
 static auto
-write_predicted_coverage_curve(
-  const std::string &outfile,                        //
-  const double c_level,                              //
-  const double base_step_size,                       //
-  const std::uint32_t bin_size,                      //
-  const std::vector<double> &cvrg_estimates,         //
-  const std::vector<double> &cvrg_lower_ci_lognorm,  //
-  const std::vector<double> &cvrg_upper_ci_lognorm) {
-  static constexpr auto one_hundred = 100.0;
-
-  std::ofstream out(outfile);
-  if (!out)
-    throw std::runtime_error("failed to open output file: " + outfile);
-
-  const double percentile = one_hundred * c_level;
-  // clang-format off
-  std::println(out, "TOTAL_BASES\t"
-               "EXPECTED_COVERED_BASES\t"
-               "LOWER_{0}CI\t"
-               "UPPER_{0}CI",
-               percentile);
-  // clang-format on
-
-  std::println(out, "0\t0\t0\t0");
-  for (auto i = 0U; i < std::size(cvrg_estimates); ++i)
-    std::println(out, "{}\t{:.1f}\t{:.1f}\t{:.1f}",
-                 static_cast<std::uint64_t>((i + 1) * base_step_size),
-                 cvrg_estimates[i] * bin_size,
-                 cvrg_lower_ci_lognorm[i] * bin_size,
-                 cvrg_upper_ci_lognorm[i] * bin_size);
+mult_all(const auto x, auto &&...args) {
+  (mult_all(x, args), ...);
 }
 
-// NOLINTBEGIN(*-narrowing-conversions)
+namespace gc_extrap_defaults {
+static constexpr auto c_level = 0.95;
+static constexpr auto max_extrap = 10'000'000'000'000LU;
+static constexpr auto max_terms = 20;
+static constexpr auto max_terms_max = 100;
+static constexpr auto n_bootstraps = 100;
+static constexpr auto n_bootstraps_max = 10'000;
+static constexpr auto n_points = 1'000LU;
+static constexpr auto step_size = 1'000'000UL;
+static constexpr auto max_step_size = 100'000'000UL;
+static constexpr auto max_fold_extrap = 100.0;
+static constexpr auto bin_size = 10;
+static constexpr auto max_length = 10'000;
+static constexpr auto base_step_size_max = 10'000'000'000LU;
+}  // namespace gc_extrap_defaults
 
 auto
 gc_extrap_main(const std::span<char *> args) -> int {
+  using std::string_literals::operator""s;
   static constexpr auto cmd_name = "gc_extrap";
+  static constexpr auto epsilon = std::numeric_limits<double>::epsilon();
+  static constexpr auto diagonal{0};
   static constexpr auto min_required_counts = 4;
-  static constexpr auto max_iter_per_bootstrap = 10;
-  static constexpr auto max_extrap_default = 1'000'000'000'000.0;
-
-  const int argc = std::ssize(args);
-  auto argv = std::data(args);
+  static constexpr auto min_required_counts_error_message =
+    R"""(max count before zero is les than min required count (4), sample not
+sufficiently deep or duplicates removed)""";
+  static constexpr auto saturation_error_message =
+    R"(Saturation expected at 2x initial sample size. Unable to extrapolate.)";
 
   std::string outfile;
   std::string infile;
   std::string histogram_outfile;
 
-  // NOLINTBEGIN(*-avoid-magic-numbers)
-  constexpr int diagonal{};
-  std::uint32_t max_terms = 100;
-  std::uint32_t bin_size = 10;
-  double base_step_size = 1.0e8;
-  std::uint32_t max_width = 10000;
-  double max_extrap{max_extrap_default};
-  std::uint32_t n_bootstraps = 100;
-  std::uint32_t seed = 408;
-  double c_level = 0.95;
-  // NOLINTEND(*-avoid-magic-numbers)
-
-  [[maybe_unused]] constexpr std::uint32_t n_threads{1};
+  std::uint64_t max_terms{gc_extrap_defaults::max_terms};
+  std::uint32_t bin_size{gc_extrap_defaults::bin_size};
+  std::uint32_t max_length{gc_extrap_defaults::max_length};
+  std::uint64_t max_extrap{};
+  std::uint32_t n_bootstraps{gc_extrap_defaults::n_bootstraps};
+  std::uint64_t n_points{gc_extrap_defaults::n_points};
+  double c_level{gc_extrap_defaults::c_level};
+  double base_step_size{};
+  std::uint32_t seed{};
 
   bool allow_defects{};
   bool verbose{};
   bool single_estimate{};
 
-  CLI::App app{gc_extrap_about_msg};
-  argv = app.ensure_utf8(argv);
-  app.failure_message(
-    [&](const CLI::App *a, const CLI::Error &b) -> std::string {
-      return std::format("preseq command: {}\n", cmd_name) +
-             CLI::FailureMessage::simple(a, b);
-    });
-  app.usage(std::format("Usage: preseq {} [OPTIONS]", cmd_name));
-  if (argc >= 2)
-    app.footer(gc_extrap_footer_msg);
+  [[maybe_unused]] constexpr std::uint32_t n_threads{1};
 
-  // NOLINTBEGIN(cppcoreguidelines-avoid-magic-numbers)
-  app.formatter(std::make_shared<preseq_formatter>());
-  app.get_formatter()->column_width(24);
-  app.get_formatter()->long_option_alignment_ratio(0.28);
-  // NOLINTEND(cppcoreguidelines-avoid-magic-numbers)
+  CLI::App app;
+  setup_app(app, gc_extrap_about_msg, cmd_name,
+            std::ssize(args) > 1 ? gc_extrap_footer_msg : ""s,  //
+            24, 0.28);  // NOLINT(cppcoreguidelines-avoid-magic-numbers)
 
   // clang-format off
   app.set_help_flag("-h,--help", "print a detailed help message and exit");
@@ -130,120 +101,153 @@ gc_extrap_main(const std::span<char *> args) -> int {
     ->option_text(" ")
     ->check(CLI::ExistingFile)
     ->check(CLI::ReadPermissions);
-  app.add_option("-o,--output", outfile, "coverage yield output file")
-    ->required()
+  app.add_option("-o,--output", outfile, "output filename (directory must exist)")
     ->option_text("FILE")
-    ->check(CLI::WritePermissions);
-  app.add_option("--hist-out", histogram_outfile, "write coverage counts histogram here")
-    ->option_text("FILE");
-  const auto max_width_opt =
-    app.add_option("-w,--max-width", max_width, "max read length (longer are truncated)");
-  app.add_option("--max_width", max_width, "for backwards compatibility")
-    ->excludes(max_width_opt)
-    ->group("Hidden");
+    ->required();
+  const auto max_length_opt =
+    app.add_option("-l,--max-len", max_length, "max read length (longer are truncated)")
+    ->option_text("UINT");
+  app.add_option("--max_width", max_length, "for backwards compatibility")
+    ->excludes(max_length_opt)
+    ->group("");
   const auto bin_size_opt =
-    app.add_option("-b,--bin-size", bin_size, "genomic bin size (partitions reads)");
+    app.add_option("-b,--bin-size", bin_size, "genomic bin size in bp (splits reads)")
+    ->option_text(std::format("[{}]", gc_extrap_defaults::bin_size))
+    ->capture_default_str()
+    ->transform(size_from_units);
   app.add_option("--bin_size", bin_size, "for backwards compatibility")
     ->excludes(bin_size_opt)
-    ->group("Hidden");
-  app.add_option("-e,--extrap", max_extrap, "maximum extrapolation (positive integer)")
+    ->group("");
+  app.add_option("-e,--extrap", max_extrap, "max extrap in bp (default: 100x data size)")
     ->option_text("UINT")
-    ->check(CLI::PositiveNumber);
-  app.add_option("-s,--step", base_step_size, "step size in bases between extrapolations");
-  app.add_option("-n,--boots", n_bootstraps, "number of bootstraps");
-  app.add_option("-c,--cval", c_level, "level for confidence intervals");
-  app.add_option("-x,--terms", max_terms, "maximum number of terms");
-  app.add_option("-r,--seed", seed, "seed for random number generator");
-  app.add_flag("-d,--defects", allow_defects,
-               "make estimates without testing for defects");
-  app.add_flag("-q,--quick", single_estimate, "no bootstraps for confidence intervals");
+    ->check(CLI::Range(1LU, gc_extrap_defaults::max_extrap))
+    ->check(CLI::PositiveNumber)
+    ->capture_default_str()
+    ->transform(size_from_units);
+  const auto step_size_opt =
+    app.add_option("-s,--step", base_step_size, "extrap step size in bp (G/M/K units ok)")
+    ->option_text("UINT")
+    ->check(CLI::Range(1LU, gc_extrap_defaults::base_step_size_max))
+    ->check(CLI::PositiveNumber)
+    ->capture_default_str()
+    ->transform(size_from_units);
+  app.add_option("-p,--points", n_points, "number of estimation points (excludes step size)")
+    ->option_text("UINT")
+    ->excludes(step_size_opt);
+  app.add_option("-n,--boots", n_bootstraps, "number of bootstraps for confidence interval")
+    ->option_text(std::format("[{}]", gc_extrap_defaults::n_bootstraps))
+    ->check(CLI::Range(1, gc_extrap_defaults::n_bootstraps_max));
+  const auto c_level_opt =
+  app.add_option("-c,--cval", c_level, "level for confidence intervals (0.5 to 1.0)")
+    ->option_text(std::format("[{}]", gc_extrap_defaults::c_level))
+    ->check(CLI::Range(0.5, 1.0 - epsilon));
+  app.add_option("-x,--terms", max_terms, "maximum terms in estimator (1 to 100)")
+    ->option_text(std::format("[{}]", gc_extrap_defaults::max_terms))
+    ->check(CLI::Range(1, gc_extrap_defaults::max_terms_max));
+  app.add_option("-r,--seed", seed, "random number seed (default: no seed)")
+    ->option_text(" ");
+  app.add_flag("-q,--quick", single_estimate, "no bootstraps (no confidence intervals)")
+    ->option_text(" ")
+    ->excludes(c_level_opt);
+  app.add_flag("-d,--defects", allow_defects, "allow defects in estimators");
   app.add_flag("-v,--verbose", verbose, "print more info");
+  app.add_option("--hist", histogram_outfile, "write coverage counts histogram here")
+    ->option_text("FILE");
   // clang-format on
 
-  if (argc < 2) {
+  if (std::ssize(args) < 2) {
     std::println("{}", app.help());
     return EXIT_SUCCESS;
   }
-  CLI11_PARSE(app, argc, argv);
+  CLI11_PARSE(app, std::ssize(args), app.ensure_utf8(std::data(args)));
 
-  if (!positive_integer(max_extrap)) {
-    std::println("not integer: {}", max_extrap);
+  const auto [input_format, input_descr] = get_file_format(infile);
+  if (is_unknown(input_format)) {
+    std::println("error reading {}: {}", infile, input_descr);
     return EXIT_FAILURE;
   }
 
-  const auto bam_format_input = is_sam_or_bam_format(infile);
-  const auto input_format = bam_format_input ? "BAM" : "BED";
   if (verbose)
-    std::println("LOADING READS ({} format)", input_format);
+    std::println("{}: {}\n"
+                 "loading reads...",
+                 infile, input_descr);
 
-  const auto [n_reads, coverage_hist] =
-    bam_format_input
-      ? load_coverage_counts_BAM(n_threads, infile, seed, bin_size, max_width)
-      : load_coverage_counts(infile, seed, bin_size, max_width);
+  const auto [n_reads, total_bases, coverage_hist] =
+    is_mapped_reads(input_format)
+      ? load_coverage_counts_bam(n_threads, infile, seed, bin_size, max_length)
+      : load_coverage_counts(infile, seed, bin_size, max_length);
 
-  const auto total_bins = get_counts_from_hist(coverage_hist);
-  const auto distinct_bins =
-    std::reduce(std::cbegin(coverage_hist), std::cend(coverage_hist));
-  const double avg_bins_per_read = total_bins / n_reads;
-  const double bin_step_size = base_step_size / bin_size;
-
-  const std::uint32_t max_observed_count = std::size(coverage_hist) - 1;
-
-  // ensure that the max terms are acceptable
-  const auto first_zero = preseq::get_first_zero(coverage_hist);
-
-  max_terms = std::min(max_terms, first_zero - 1);
-
-  if (verbose)
-    std::print("TOTAL READS         = {}\n"
-               "BASE STEP SIZE      = {}\n"
-               "BIN STEP SIZE       = {}\n"
-               "TOTAL BINS          = {}\n"
-               "BINS PER READ       = {}\n"
-               "DISTINCT BINS       = {}\n"
-               "TOTAL BASES         = {}\n"
-               "TOTAL COVERED BASES = {}\n"
-               "MAX COVERAGE COUNT  = {}\n"
-               "COUNTS OF 1         = {}\n",  //
-               n_reads,                       //
-               base_step_size,                //
-               bin_step_size,                 //
-               total_bins,                    //
-               avg_bins_per_read,             //
-               distinct_bins,                 //
-               total_bins * bin_size,         //
-               distinct_bins * bin_size,      //
-               max_observed_count,            //
-               coverage_hist[1]               //
-    );
-  if (!histogram_outfile.empty())
-    report_histogram(histogram_outfile, coverage_hist);
-  // catch if all reads are distinct
-  if (max_terms < min_required_counts)
-    throw std::runtime_error("max count before zero is les than min required "
-                             "count (4), sample not sufficiently deep or "
-                             "duplicates removed");
   // check to make sure library is not overly saturated
   const double two_fold_extrap = preseq::good_toulmin_2x(coverage_hist);
   if (two_fold_extrap < 0.0)
-    throw std::runtime_error("Library expected to saturate in doubling of "
-                             "experiment size, unable to extrapolate");
-  if (verbose)
-    std::println("[ESTIMATING COVERAGE CURVE]");
+    throw std::runtime_error(saturation_error_message);
+  // check that min required count is satisfied
+  max_terms = preseq::get_max_terms(coverage_hist, max_terms);
+  if (std::cmp_less(max_terms, min_required_counts))
+    throw std::runtime_error(min_required_counts_error_message);
+
+  const auto total_bins = get_counts_from_hist(coverage_hist);
+  if (max_extrap == 0)
+    max_extrap = total_bins * gc_extrap_defaults::max_fold_extrap;
+  if (step_size_opt->empty())
+    base_step_size = max_extrap / n_points;
+
+  const auto distinct_bins =
+    std::reduce(std::cbegin(coverage_hist), std::cend(coverage_hist));
+  if (verbose) {
+    std::println("data characteristics");
+    std::println("  total reads:             {}\n"
+                 "  total bases:             {}\n"
+                 "  bases covered (approx.): {}\n",
+                 n_reads, total_bases, distinct_bins * bin_size);
+  }
+  if (!histogram_outfile.empty())
+    report_histogram(histogram_outfile, coverage_hist);
+
+  const auto bin_step_size = as_frac(base_step_size, bin_size);
+  if (verbose) {
+    const double avg_bins_per_read = total_bins / n_reads;
+    std::println("estimation parameters");
+    std::println("  bin size:            {}\n"
+                 "  bin step size:       {}\n"
+                 "  bp per bin:          {}\n"
+                 "  total bins:          {}\n"
+                 "  bins per read:       {:.3f}\n"
+                 "  distinct bins:       {}\n"
+                 "  max bin coverage:    {}\n"
+                 "  bins covered 1 time: {}\n",  //
+                 bin_size,                       //
+                 std::round(bin_step_size),      //
+                 base_step_size,                 //
+                 total_bins,                     //
+                 avg_bins_per_read,              //
+                 distinct_bins,                  //
+                 std::size(coverage_hist) - 1,   //  max_observed_count
+                 coverage_hist[1]                //
+    );
+  }
+
   if (single_estimate) {
+    if (verbose)
+      std::println("estimating coverage yield curve...");
     const auto coverage_estimates = preseq::extrapolate_once(
       coverage_hist, max_terms, diagonal, allow_defects, bin_step_size,
-      max_extrap / bin_size);
+      as_frac(max_extrap, bin_size));
     if (coverage_estimates.empty()) {
       std::println("Single estimate failed. Run in full mode for estimates");
       return EXIT_FAILURE;
     }
-    write_output(outfile, bin_size, base_step_size, coverage_estimates);
+    const auto points =
+      get_points(std::ssize(coverage_estimates), base_step_size);
+    const auto header = std::vector({
+      "TOTAL_BASES"s,
+      "EXPECTED_DISTINCT"s,
+    });
+    write_complexity_curve(outfile, header, points, coverage_estimates);
   }
   else {
-    if (verbose)
-      std::println("[BOOTSTRAPPING HISTOGRAM]");
-    const std::uint32_t max_iter = max_iter_per_bootstrap * n_bootstraps;
+    static constexpr auto max_iter_per_boot = 10;
+    const auto max_iter = max_iter_per_boot * n_bootstraps;
     const auto cfa = preseq::cfa_t{
       .max_terms = max_terms,
       .diagonal = diagonal,
@@ -252,21 +256,27 @@ gc_extrap_main(const std::span<char *> args) -> int {
       .target_bootstraps = n_bootstraps,
       .max_iterations = max_iter,
       .step_size = bin_step_size,
-      .max_extrap = max_extrap / bin_size,
+      .max_extrap = as_frac(max_extrap, bin_size),
     };
-    auto bootstrap_estimates =
-      preseq::extrapolate_bootstrap(cfa, coverage_hist);
-    if (verbose)
-      std::println("[COMPUTING CONFIDENCE INTERVALS]");
-    auto [medians, lower_ci_lognorms, upper_ci_lognorms] =
-      median_and_ci_md(bootstrap_estimates, c_level);
-    if (verbose)
-      std::println("[WRITING OUTPUT]");
-    write_predicted_coverage_curve(outfile, c_level, base_step_size, bin_size,
-                                   medians, lower_ci_lognorms,
-                                   upper_ci_lognorms);
+    if (verbose) {
+      std::println("continued fraction approximation parameters:\n{}", cfa);
+      std::println("estimating confidence intervals...");
+    }
+    auto boots = preseq::extrapolate_bootstrap(cfa, coverage_hist);
+    auto [medians, low_ci, high_ci] = median_and_ci_md(boots, c_level);
+    mult_all(bin_size, medians, low_ci, high_ci);
+    auto points = get_points(std::ssize(medians), base_step_size);
+    points.insert(std::cbegin(points), 0.0);
+    medians.insert(std::cbegin(medians), 0.0);
+    low_ci.insert(std::cbegin(low_ci), 0.0);
+    high_ci.insert(std::cbegin(high_ci), 0.0);
+    const auto header = std::vector{{
+      "TOTAL_BASES"s,
+      "EXPECTED_COVERED_BASES"s,
+      std::format("LOWER_{}CI", 100.0 * c_level),
+      std::format("UPPER_{}CI", 100.0 * c_level),
+    }};
+    write_complexity_curve(outfile, header, points, medians, low_ci, high_ci);
   }
   return EXIT_SUCCESS;
 }
-
-// NOLINTEND(*-narrowing-conversions)
