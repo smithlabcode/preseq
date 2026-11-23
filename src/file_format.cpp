@@ -34,7 +34,9 @@ get_file_format_impl(const std::string &filename)
       counts_histogram_ok = false;
     else if (iss >> remainder)
       counts_histogram_ok = false;
-    iss.str(line);
+
+    iss.clear();
+    iss.seekg(0);
     if (!(iss >> count_1))
       counts_ok = false;
     else if (iss >> remainder)
