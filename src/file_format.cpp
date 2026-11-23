@@ -15,6 +15,39 @@
 #include <tuple>
 
 [[nodiscard]] auto
+get_file_format_impl(const std::string &filename)
+  -> std::tuple<preseq::file_format, std::string> {
+  // ADS: this seems like it might not always be 'format' is 'unknown'
+  static constexpr auto max_lines = 10;
+  std::uint32_t n_lines{};
+  std::uint32_t hist_count_1{};
+  std::uint32_t hist_count_2{};
+  std::uint32_t count_1{};
+  std::string remainder{};
+  bool counts_histogram_ok{true};
+  bool counts_ok{true};
+  std::ifstream in(filename);
+  std::string line;
+  while (std::getline(in, line) && n_lines++ < max_lines) {
+    std::istringstream iss(line);
+    if (!(iss >> hist_count_1 >> hist_count_2))
+      counts_histogram_ok = false;
+    else if (iss >> remainder)
+      counts_histogram_ok = false;
+    iss.str(line);
+    if (!(iss >> count_1))
+      counts_ok = false;
+    else if (iss >> remainder)
+      counts_ok = false;
+  }
+  if (counts_histogram_ok)
+    return {preseq::file_format::counts_histogram, "counts histogram"};
+  if (counts_ok)
+    return {preseq::file_format::counts, "counts"};
+  return {preseq::file_format::unknown, "unknown file format"};
+}
+
+[[nodiscard]] auto
 get_file_format(const std::string &filename)
   -> std::tuple<preseq::file_format, std::string> {
   const auto [fmt, descr] = [&] {
@@ -34,34 +67,5 @@ get_file_format(const std::string &filename)
     return {preseq::file_format::sam, descr};
   if (fmt->format == bed)
     return {preseq::file_format::bed, descr};
-  if (fmt->category == unknown_category) {
-    // ADS: this seems like it might not always be 'format' is 'unknown'
-    static constexpr auto max_lines = 10;
-    std::uint32_t n_lines{};
-    std::uint32_t hist_count_1{};
-    std::uint32_t hist_count_2{};
-    std::uint32_t count_1{};
-    std::string remainder{};
-    bool counts_histogram_ok{true};
-    bool counts_ok{true};
-    std::ifstream in(filename);
-    std::string line;
-    while (std::getline(in, line) && n_lines++ < max_lines) {
-      std::istringstream iss(line);
-      if (!(iss >> hist_count_1 >> hist_count_2))
-        counts_histogram_ok = false;
-      else if (iss >> remainder)
-        counts_histogram_ok = false;
-      iss.str(line);
-      if (!(iss >> count_1))
-        counts_ok = false;
-      else if (iss >> remainder)
-        counts_ok = false;
-    }
-    if (counts_histogram_ok)
-      return {preseq::file_format::counts_histogram, "counts histogram"};
-    if (counts_ok)
-      return {preseq::file_format::counts, "counts"};
-  }
-  return {preseq::file_format::unknown, "unknown file format"};
+  return get_file_format_impl(filename);
 }
