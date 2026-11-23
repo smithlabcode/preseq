@@ -69,6 +69,7 @@ set(app_names
 set(obj_names
   ${app_names}
   load_data_for_complexity
+  cli_common
   common
   file_format
 )
@@ -84,6 +85,7 @@ target_link_libraries(preseq PUBLIC
   common
   file_format
   load_data_for_complexity
+  cli_common
   ${app_names}
   libpreseq::libpreseq_shared
   json
