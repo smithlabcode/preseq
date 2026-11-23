@@ -2,13 +2,13 @@
 
 #include "load_data_for_complexity.hpp"
 
-#include "Interval6.hpp"
+#include "common.hpp"
 
-#include "bam_record_utils.hpp"
-#include "bamxx/bamxx.hpp"
 #include <htslib/sam.h>
+#include <htslib/thread_pool.h>
 
 #include <algorithm>
+#include <cassert>
 #include <compare>
 #include <cstddef>
 #include <cstdint>
@@ -30,30 +30,118 @@
 namespace {
 // clang-format off
 struct genomic_interval {
-  std::int32_t tid{-1};  // indicates uninitialized or unmapped
+  int tid{-1};  // indicates uninitialized or unmapped
   hts_pos_t start{};
   hts_pos_t stop{};
+  int strand{'+'};
   auto operator<=>(const genomic_interval &) const = default;
   [[nodiscard]] auto size() const -> std::size_t { return stop - start; }
-};
-
-struct aln_pos_t {
-  std::int32_t tid{-1};
-  hts_pos_t pos{};
-  auto operator<=>(const aln_pos_t &) const = default;
+  auto
+  initialize(const std::string &line,
+             std::string &prev_chrom,
+             int &prev_tid,
+             std::unordered_map<std::string, int> &lookup) -> bool;
 };
 // clang-format on
 
+[[nodiscard]] auto
+to_string(const genomic_interval &g) -> std::string {
+  return std::format("{}\t{}\t{}\t{}", g.tid, g.start, g.stop, g.strand);
+}
+
 [[nodiscard]] static auto
-make_aln_pos_t(const auto &aln) -> aln_pos_t {
-  return aln_pos_t{get_tid(aln), get_pos(aln)};
+make_genomic_interval(const auto &aln) -> genomic_interval {
+  const auto tid = aln->core.tid;
+  const auto pos = aln->core.pos;
+  const auto rlen = bam_cigar2rlen(aln->core.n_cigar, bam_get_cigar(aln));
+  return genomic_interval{tid, pos, pos + rlen, bam_is_rev(aln) ? '-' : '+'};
+}
+
+auto
+genomic_interval::initialize(const std::string &line,
+                             std::string &prev_chrom,
+                             int &prev_tid,
+                             std::unordered_map<std::string, int> &lookup)
+  -> bool {
+  constexpr auto is_sep = [](const char x) { return x == ' ' || x == '\t'; };
+  constexpr auto not_sep = [](const char x) { return x != ' ' && x != '\t'; };
+  const auto c = std::string_view{line};
+  const auto c_end = std::cend(c);
+  bool is_valid = true;
+
+  // chrom
+  auto field_s = std::cbegin(c);
+  auto field_e = std::find_if(field_s + 1, c_end, is_sep);
+  is_valid = is_valid && (field_e != c_end);
+
+  const auto d = std::distance(field_s, field_e);
+  const auto chrom = std::string(field_s, field_s + d);
+  if (chrom != prev_chrom) {
+    const auto l = lookup.find(chrom);
+    if (l != std::cend(lookup))
+      throw std::runtime_error("data not sorted");
+    const auto curr_tid = std::size(lookup);
+    lookup[chrom] = curr_tid;
+    tid = curr_tid;
+    prev_chrom = chrom;
+    prev_tid = tid;
+  }
+  else
+    tid = prev_tid;
+
+  // start
+  field_s = std::find_if(field_e + 1, c_end, not_sep);
+  field_e = std::find_if(field_s + 1, c_end, is_sep);
+  is_valid = is_valid && (field_e != c_end);
+  {
+    const auto [ptr, ec] = std::from_chars(field_s, field_e, start);
+    is_valid = is_valid && (ec == std::errc{});
+  }
+
+  // stop
+  field_s = std::find_if(field_e + 1, c_end, not_sep);
+  field_e = std::find_if(field_s + 1, c_end, is_sep);
+  {
+    const auto [ptr, ec] = std::from_chars(field_s, field_e, stop);
+    is_valid = is_valid && (ec == std::errc{});
+  }
+
+  if (field_e == c_end)
+    return is_valid;
+
+  // name (ignored)
+  field_s = std::find_if(field_e + 1, c_end, not_sep);
+  field_e = std::find_if(field_s + 1, c_end, is_sep);
+  if (field_s == c_end || field_e == c_end)
+    return is_valid;
+
+  // score (ignored)
+  field_s = std::find_if(field_e + 1, c_end, not_sep);
+  field_e = std::find_if(field_s + 1, c_end, is_sep);
+  if (field_s == c_end || field_e == c_end)
+    return is_valid;
+
+  // strand (no 'field_e' because just one char needed)
+  field_s = std::find_if(field_e + 1, c_end, not_sep);
+  if (field_s == c_end)
+    return is_valid;
+  strand = *field_s;
+  is_valid = is_valid && (strand == '-' || strand == '+');
+
+  return is_valid;
 }
 
 }  // namespace
 
-template <typename T>
-[[nodiscard]] static inline auto
-width(const T &x) -> std::uint32_t {
+namespace {
+using bam1_t_u = std::unique_ptr<bam1_t, decltype(&bam_destroy1)>;
+using sam_hdr_t_u = std::unique_ptr<sam_hdr_t, decltype(&sam_hdr_destroy)>;
+using hts_tpool_u = std::unique_ptr<hts_tpool, decltype(&hts_tpool_destroy)>;
+using samFile_u = std::unique_ptr<samFile, decltype(&hts_close)>;
+}  // namespace
+
+[[nodiscard]] static inline constexpr auto
+width(const auto &x) {
   return x.stop - x.start;
 }
 
@@ -62,80 +150,82 @@ update_counts_hist(const auto &curr,
                    const auto &prev,
                    std::vector<double> &counts_hist,
                    std::size_t &current_count) {
-  if (curr.chrom != prev.chrom || curr.start != prev.start) {
-    if (std::size(counts_hist) < current_count + 1)
-      counts_hist.resize(current_count + 1, 0.0);
-    ++counts_hist[current_count];
-    current_count = 1;
-  }
-  else  // next read is same, update current_count
+  if (curr == prev) {
     ++current_count;
-}
-
-using read_pq = std::
-  priority_queue<Interval6, std::vector<Interval6>, std::greater<Interval6>>;
-
-static auto
-is_ready_to_pop(const read_pq &pq,
-                const Interval6 &interval,
-                const std::size_t max_width) -> bool {
-  return pq.top().chrom != interval.chrom ||
-         pq.top().stop + max_width < interval.start;
+    return;
+  }
+  if (std::size(counts_hist) < current_count + 1)
+    counts_hist.resize(current_count + 1, 0.0);
+  ++counts_hist[current_count];
+  current_count = 1;
 }
 
 [[nodiscard]] static constexpr auto
 precedes_by_start(const auto &a, const auto &b) -> bool {
-  return (a.chrom < b.chrom || (a.chrom == b.chrom && a.start < b.start));
+  return (a.tid < b.tid || (a.tid == b.tid && a.start < b.start));
 }
 
-[[nodiscard]] static constexpr auto
-wrong_order(const auto &a, const auto &b) -> bool {
-  return !precedes_by_start(a, b);
+using genomic_interval_pq = std::priority_queue<genomic_interval,
+                                                std::vector<genomic_interval>,
+                                                std::greater<>>;
+
+[[nodiscard]] static auto
+is_ready(const genomic_interval_pq &q,
+         const genomic_interval &g,
+         const std::int64_t max_width) -> bool {
+  const auto t = q.top();
+  return t.tid != g.tid || t.stop + max_width < g.start;
 }
 
 static void
-empty_pq(Interval6 &prev,
-         std::size_t &current_count,
-         std::vector<double> &counts_hist,
-         read_pq &read_pq,
-         const std::string &input_file_name) {
-  const auto curr = read_pq.top();  // ADS: consider move
-  if (wrong_order(prev, curr))
-    throw std::runtime_error("reads unsorted in: " + input_file_name);
-  read_pq.pop();
-  update_counts_hist(curr, prev, counts_hist, current_count);
-  prev = curr;
+empty_pq(genomic_interval &prev,
+         std::uint64_t &current_count,
+         std::vector<double> &hist,
+         genomic_interval_pq &q) {
+  const auto curr = q.top();
+  assert(!precedes_by_start(curr, prev));
+  q.pop();
+  update_counts_hist(curr, prev, hist, current_count);
+  prev = std::move(curr);
 }
 
 [[nodiscard]] auto
-load_counts_bed(const std::string &input_file_name)
-  -> std::tuple<std::size_t, std::vector<double>> {
-  std::vector<double> counts_hist(2, 0.0);
-  std::ifstream in(input_file_name);
+load_counts_bed(const std::string &intervals_file)
+  -> std::tuple<std::uint64_t, std::vector<double>> {
+  std::vector<double> counts_hist;
+  std::uint64_t n_reads{};
+  std::uint64_t current_count{};
+
+  std::unordered_map<std::string, int> lookup;
+  std::ifstream in(intervals_file);
   if (!in)
-    throw std::runtime_error("problem opening file: " + input_file_name);
-  std::size_t n_reads{};
-  std::size_t current_count{};
-  Interval6 prev;
+    throw std::runtime_error("failed to open file: " + intervals_file);
   std::string line;
-  while (std::getline(in, line)) {
+  std::vector<genomic_interval> intervals;
+  genomic_interval prev;
+  std::string prev_chrom;
+  int prev_tid{-1};
+  while (getline(in, line)) {
     ++n_reads;
-    const auto curr = Interval6(line);
-    if (precedes_by_start(curr, prev))
-      throw std::runtime_error("reads unsorted in: " + input_file_name);
-    update_counts_hist(curr, prev, counts_hist, current_count);
+    genomic_interval curr;
+    curr.initialize(line, prev_chrom, prev_tid, lookup);
+    if (curr < prev)
+      throw std::runtime_error("reads unsorted in bed file: " + intervals_file);
+    if (prev.tid != -1)
+      update_counts_hist(curr, prev, counts_hist, current_count);
     prev = curr;
   }
-  // to account for the last read compared to the one before it.
+  // to include the last read's count
   if (std::size(counts_hist) < current_count + 1)
     counts_hist.resize(current_count + 1, 0.0);
   ++counts_hist[current_count];
+
   return std::make_tuple(n_reads, std::move(counts_hist));
 }
 
 [[nodiscard]] auto
 load_counts(const std::string &infile)
-  -> std::tuple<std::size_t, std::vector<double>> {
+  -> std::tuple<std::uint64_t, std::vector<double>> {
   std::ifstream in(infile);
   if (!in)
     throw std::runtime_error("failed to open file: " + infile);
@@ -152,18 +242,18 @@ load_counts(const std::string &infile)
 
 [[nodiscard]] auto
 load_histogram(const std::string &filename)
-  -> std::tuple<std::size_t, std::vector<double>> {
+  -> std::tuple<std::uint64_t, std::vector<double>> {
   std::ifstream in(filename);
   if (!in)
     throw std::runtime_error("could not open histogram: " + filename);
   std::vector<double> counts_hist;
-  std::size_t n_reads = 0;
-  std::size_t line_count = 0LU;
-  std::size_t prev_read_count = 0LU;
+  std::uint64_t n_reads = 0;
+  std::uint64_t line_count = 0LU;
+  std::uint64_t prev_read_count = 0LU;
   std::string buffer;
   while (std::getline(in, buffer)) {
     ++line_count;
-    std::size_t read_count = 0LU;
+    std::uint64_t read_count = 0LU;
     double frequency = 0.0;
     std::istringstream is(buffer);
     // error reading input
@@ -180,86 +270,9 @@ load_histogram(const std::string &filename)
       throw std::runtime_error("counts histograms may not "
                                "include an entry for zero");
     prev_read_count = read_count;
-    n_reads += static_cast<std::size_t>(read_count * frequency);
+    n_reads += static_cast<std::uint64_t>(read_count * frequency);
   }
   return std::make_tuple(n_reads, std::move(counts_hist));
-}
-
-// Loading coverage counts
-
-// probabilistically split intervals into mutiple intervals of width
-// equal to bin_size
-[[nodiscard]] static auto
-split_genomic_interval(Interval6 interval,
-                       std::mt19937 &generator,
-                       const std::uint32_t bin_size) -> std::vector<Interval6> {
-  const auto frac = static_cast<double>(interval.start % bin_size) / bin_size;
-  const auto w = width(interval);
-
-  // ADS: this seems like a bunch of duplicated code just for a single
-  // function difference
-  std::uniform_real_distribution<double> dist(0.0, 1.0);
-  const auto start_diff = dist(generator) > frac ? 0 : bin_size - 1;
-  interval.start = ((interval.start + start_diff) / bin_size) * bin_size;
-  interval.stop = interval.start + w;
-
-  std::vector<Interval6> parts;
-  for (auto i = 0u; i < std::size(interval); i += bin_size) {
-    const std::uint32_t curr_start = interval.start + i;
-    const double curr_end = std::min(interval.stop, curr_start + bin_size);
-    if (dist(generator) <= (curr_end - curr_start) / bin_size)
-      parts.emplace_back(interval.chrom, curr_start, curr_start + bin_size,
-                         interval.name, interval.score, interval.strand);
-  }
-  return parts;
-}
-
-[[nodiscard]] auto
-load_coverage_counts(const std::string &infile,
-                     const std::uint32_t seed,
-                     const std::size_t bin_size,
-                     const std::size_t max_width)
-  -> std::tuple<std::size_t, std::size_t, std::vector<double>> {
-  std::mt19937 generator(seed);
-
-  std::ifstream in(infile);
-  if (!in)
-    throw std::runtime_error("problem opening file: " + infile);
-
-  read_pq pq;  // prioirty queue to reorder the split reads
-  Interval6 prev;
-  std::size_t n_reads{};
-  std::size_t current_count{1};
-  std::size_t total_bases{};
-  std::vector<double> coverage_hist;
-
-  std::string line;
-  while (std::getline(in, line)) {
-    Interval6 interval(line);
-    total_bases += std::size(interval);
-    auto splits =
-      split_genomic_interval(std::move(interval), generator, bin_size);
-    const auto n_splits = std::size(splits);
-    const auto last_split = splits.back();
-    // add split intervals to the priority queue
-    for (auto &&i : splits)
-      pq.push(std::move(i));
-
-    if (n_splits > 0)
-      while (!pq.empty() && is_ready_to_pop(pq, last_split, max_width))
-        empty_pq(prev, current_count, coverage_hist, pq, infile);
-    ++n_reads;
-  }
-
-  while (!pq.empty())
-    empty_pq(prev, current_count, coverage_hist, pq, infile);
-
-  return std::make_tuple(n_reads, total_bases, std::move(coverage_hist));
-}
-
-[[nodiscard]] inline constexpr auto
-as_frac(const auto a, const auto b) {
-  return static_cast<double>(a) / static_cast<double>(b);
 }
 
 struct position_rounder {
@@ -268,9 +281,7 @@ struct position_rounder {
   std::uint64_t bin_size{};
   explicit position_rounder(const std::uint64_t bin_size,
                             const std::uint32_t seed = 0) :
-    gen(seed > 0 ? seed : (std::random_device())()),  //
-    bin_size{bin_size}                                //
-  {}
+    gen(seed > 0 ? seed : (std::random_device())()), bin_size{bin_size} {}
   [[nodiscard]] auto
   operator()(const auto position) -> double {
     const auto frac = d(gen);
@@ -281,35 +292,70 @@ struct position_rounder {
   }
 };
 
-// [[nodiscard]] static inline auto
-// round_position(const std::uint32_t position,
-//                const std::uint32_t bin_size,
-//                const double frac) -> double {
-//   // probabilisticly round read ends so they are at bin boundaries
-//   const auto pos_bin = as_frac(position, bin_size);
-//   const auto left = std::floor(pos_bin);
-//   const auto right = std::ceil(pos_bin);
-//   return (frac < (pos_bin - left) ? left : right) * bin_size;
-// }
-
 // split a mapped read into multiple genomic intervals based on the number of
-// base pairs in each
+// base pairs in each and probabilistically include the ending segments
 static auto
 split_genomic_interval(const genomic_interval &gi,
                        position_rounder &rounder,
-                       const std::uint64_t bin_size) -> std::vector<aln_pos_t> {
+                       const std::uint64_t bin_size)
+  -> std::vector<genomic_interval> {
   // could shorten or lengthen; postcond: ends are at bin boundaries
   const hts_pos_t r_start = rounder(gi.start);
   const hts_pos_t r_stop = rounder(gi.stop);
-  std::vector<aln_pos_t> parts;  // gather all the parts at bin offsets
+  std::vector<genomic_interval> parts;  // gather all the parts at bin offsets
   for (auto pos = r_start; pos < r_stop; pos += bin_size)
-    parts.emplace_back(gi.tid, pos);
+    parts.emplace_back(gi.tid, pos, gi.strand);
   return parts;
 }
 
-static inline auto
-not_mapped(const bamxx::bam_rec &aln) -> bool {
-  return get_tid(aln) == -1;
+[[nodiscard]] auto
+load_coverage_counts(const std::string &infile,
+                     const std::uint32_t rng_seed,
+                     const std::uint32_t bin_size,
+                     const std::int64_t max_width)
+  -> std::tuple<std::uint64_t, std::uint64_t, std::vector<double>> {
+  std::ifstream in(infile);
+  if (!in)
+    throw std::runtime_error("problem opening file: " + infile);
+
+  std::uint64_t n_reads{};
+  std::uint64_t total_bases{};
+
+  genomic_interval_pq pq;
+  genomic_interval prev;
+
+  std::uint64_t current_count{};
+  std::vector<double> coverage_hist;
+  std::unordered_map<std::string, int> lookup;
+
+  auto rounder = position_rounder(bin_size, rng_seed);
+
+  std::string prev_chrom;
+  std::int32_t prev_tid{-1};
+
+  std::string line;
+  while (std::getline(in, line)) {
+    genomic_interval curr;
+    curr.initialize(line, prev_chrom, prev_tid, lookup);
+    total_bases += std::size(curr);
+    ++n_reads;
+    if (curr < prev)
+      throw std::runtime_error("input not sorted");
+    auto splits = split_genomic_interval(curr, rounder, bin_size);
+    if (splits.empty())
+      continue;
+    const auto last = splits.back();
+    for (auto &&i : splits)
+      pq.push(std::move(i));
+    while (!pq.empty() && is_ready(pq, last, max_width))
+      empty_pq(prev, current_count, coverage_hist, pq);
+    prev = curr;
+  }
+
+  while (!pq.empty())
+    empty_pq(prev, current_count, coverage_hist, pq);
+
+  return std::make_tuple(n_reads, total_bases, std::move(coverage_hist));
 }
 
 template <typename T>
@@ -317,51 +363,66 @@ static inline void
 update_counts_hist_bam(const T &curr,
                        const T &prev,
                        std::vector<double> &counts_hist,
-                       std::size_t &current_count) {
-  if (prev != curr) {
-    // next read is new, update counts_hist to include current_count
-    if (std::size(counts_hist) < current_count + 1) {
-      // histogram is too small, resize
-      counts_hist.resize(current_count + 1, 0.0);
-    }
-    ++counts_hist[current_count];
-    current_count = 1;
-  }
-  else  // next read is same, update current_count
+                       std::uint64_t &current_count) {
+  if (prev == curr) {
     ++current_count;
+    return;
+  }
+  if (std::size(counts_hist) < current_count + 1)
+    counts_hist.resize(current_count + 1, 0.0);
+  ++counts_hist[current_count];
+  current_count = 1;
 }
 
 [[nodiscard]] auto
-load_counts_bam(const std::uint32_t n_threads, const std::string &infile)
-  -> std::tuple<std::size_t, std::vector<double>> {
-  bamxx::bam_tpool tp(n_threads);
-  bamxx::bam_in hts(infile);  // assume already checked
-  bamxx::bam_header hdr(hts);
-  if (!hdr)
-    throw std::runtime_error("failed to read header");
+load_counts_bam(const std::string &infile,
+                [[maybe_unused]] const std::uint32_t n_threads)
+  -> std::tuple<std::uint64_t, std::vector<double>> {
+  const auto not_mapped = [](const auto aln) -> bool {
+    return aln->core.tid == -1;
+  };
+  const auto get_err = [&](const auto e) {
+    return std::make_error_code(std::errc(e));
+  };
 
-  if (n_threads > 1)
-    tp.set_io(hts);
+  const hts_tpool_u tp(hts_tpool_init(n_threads), &hts_tpool_destroy);
+  if (!tp)
+    throw std::runtime_error("failed to create threads");
+  htsThreadPool tpool{tp.get(), 0};
+  const samFile_u in(hts_open(std::data(infile), "r"), &hts_close);
+  if (!in)
+    throw std::system_error(get_err(errno), "failed to open file: " + infile);
+  const sam_hdr_t_u h(sam_hdr_read(in.get()), &sam_hdr_destroy);
+  if (!h)
+    throw std::system_error(get_err(errno), "failed to read header: " + infile);
+  const bam1_t_u aln(bam_init1(), &bam_destroy1);
+  if (!aln)
+    throw std::system_error(get_err(errno), "failed to allocate bam record");
+  const int ret = hts_set_thread_pool(in.get(), &tpool);
+  if (ret < 0)
+    throw std::runtime_error("failed to set thread pool");
 
-  // to check that reads are sorted properly
-  std::vector<bool> chroms_seen(get_n_targets(hdr), false);
+  // to check that chroms are together
+  const auto n_targets = h.get()->n_targets;
+  std::vector<bool> chroms_seen(n_targets, false);
 
   // start with count of 1 for first read seen
-  std::size_t n_reads{};
-  std::size_t current_count{1};
+  std::uint64_t n_reads{};
+  std::uint64_t current_count{1};
 
   std::vector<double> counts_hist;
 
-  bamxx::bam_rec aln;
-  aln_pos_t prev{};  // start with prev_aln being first read
+  genomic_interval prev{};  // start with prev_aln being first read
 
-  while (hts.read(hdr, aln)) {
-    if (not_mapped(aln))
-      continue;  // skip unmapped reads
+  int r{};
+  while ((r = sam_read1(in.get(), h.get(), aln.get())) >= 0) {
+    if (not_mapped(aln.get()))
+      continue;  // check that read is mapped
     ++n_reads;
-    const auto curr = make_aln_pos_t(aln);
-    if (curr < prev)
-      throw std::runtime_error("reads unsorted in: " + infile);
+    const auto curr = make_genomic_interval(aln.get());
+    if (precedes_by_start(curr, prev))
+      throw std::runtime_error("reads unsorted in: " + infile + "\n" +
+                               to_string(prev) + "\n" + to_string(curr));
     if (curr.tid != prev.tid) {  // check that reads are sorted
       if (chroms_seen[curr.tid])
         throw std::runtime_error("input not sorted");
@@ -385,7 +446,7 @@ static void
 update_coverage_hist(const auto &curr,
                      const auto &prev,
                      std::vector<double> &counts_hist,
-                     std::size_t &current_count) {
+                     std::uint64_t &current_count) {
   if (curr != prev) {
     if (std::size(counts_hist) < current_count + 1)  // histogram too small
       counts_hist.resize(current_count + 1, 0.0);
@@ -397,55 +458,76 @@ update_coverage_hist(const auto &curr,
 }
 
 auto
-load_coverage_counts_bam(const std::uint32_t n_threads,
-                         const std::string &infile,
-                         const std::uint32_t seed,
-                         const std::size_t bin_size,
-                         const std::size_t max_width)
-  -> std::tuple<std::size_t, std::size_t, std::vector<double>> {
-  std::mt19937 generator(seed);
+load_coverage_counts_bam(const std::string &infile,
+                         const std::uint32_t rng_seed,
+                         const std::uint32_t bin_size,
+                         const std::int64_t max_width,
+                         [[maybe_unused]] const std::uint32_t n_threads)
+  -> std::tuple<std::uint64_t, std::uint64_t, std::vector<double>> {
+  static constexpr auto bad_width_message =
+    R"""({}: covers {}bp; increase max width)""";
 
-  bamxx::bam_tpool tp(n_threads);
-  bamxx::bam_in hts(infile);
-  bamxx::bam_header hdr(hts);
-  if (!hdr)
-    throw std::runtime_error("failed to read header");
+  const auto rlen_from_cig = [](const auto aln) {
+    return bam_cigar2rlen(aln->core.n_cigar, bam_get_cigar(aln));
+  };
+  const auto get_pos = [](const auto aln) -> hts_pos_t {
+    return aln->core.pos;
+  };
+  const auto not_mapped = [](const auto aln) -> bool {
+    return aln->core.tid == -1;
+  };
+  const auto get_err = [&](const auto e) {
+    return std::make_error_code(std::errc(e));
+  };
 
-  if (n_threads > 1)
-    tp.set_io(hts);
+  const hts_tpool_u tp(hts_tpool_init(n_threads), &hts_tpool_destroy);
+  if (!tp)
+    throw std::runtime_error("failed to create threads");
+  htsThreadPool tpool{tp.get(), 0};
+  const samFile_u in(hts_open(std::data(infile), "r"), &hts_close);
+  if (!in)
+    throw std::system_error(get_err(errno), "failed to open file: " + infile);
+  const sam_hdr_t_u h(sam_hdr_read(in.get()), &sam_hdr_destroy);
+  if (!h)
+    throw std::system_error(get_err(errno), "failed to read header: " + infile);
+  const bam1_t_u aln(bam_init1(), &bam_destroy1);
+  if (!aln)
+    throw std::system_error(get_err(errno), "failed to allocate bam record");
+  const int ret = hts_set_thread_pool(in.get(), &tpool);
+  if (ret < 0)
+    throw std::runtime_error("failed to set thread pool");
 
-  // to check reads are sorted properly
-  std::vector<bool> chroms_seen(get_n_targets(hdr), false);
+  // to check that chroms are together
+  const auto n_targets = h.get()->n_targets;
+  std::vector<bool> chroms_seen(n_targets, false);
 
-  // start with count of 1 for first read seen
-  std::size_t current_count = 1;
-
-  // initialize prioirty queue to reorder the split reads
-  std::priority_queue<aln_pos_t, std::vector<aln_pos_t>, std::greater<>> pq;
-  bamxx::bam_rec aln;
-  aln_pos_t prev_part;
+  genomic_interval_pq pq;
+  genomic_interval prev_part;
   genomic_interval prev;
+  std::uint64_t current_count = 1;  // start with count of 1 for first read seen
 
-  // max_dist indicates when we think we can assume the read parts will be
-  // sorted and can be processed; not the same as the full reads being sorted
+  // max dist helps identify when read parts will be sorted and can be
+  // processed; this is not the same as the full reads being sorted
   const hts_pos_t max_dist = bin_size + max_width;
 
-  std::size_t n_reads{};
-  std::size_t total_bases{};
+  std::uint64_t n_reads{};
+  std::uint64_t total_bases{};
   std::vector<double> coverage_hist;
 
-  auto rounder = position_rounder(bin_size);
+  auto rounder = position_rounder(bin_size, rng_seed);
 
-  while (hts.read(hdr, aln)) {
-    if (not_mapped(aln))
+  int r{};
+  while ((r = sam_read1(in.get(), h.get(), aln.get())) >= 0) {
+    if (not_mapped(aln.get()))
       continue;  // check that read is mapped
 
-    const hts_pos_t len = rlen_from_cigar(aln);
-    total_bases += len;
-    const genomic_interval curr{
-      .tid = get_tid(aln),
-      .start = get_pos(aln),
-      .stop = (get_pos(aln) + len),
+    const hts_pos_t len = rlen_from_cig(aln.get());
+    const auto pos = get_pos(aln.get());
+    const auto curr = genomic_interval{
+      .tid = aln.get()->core.tid,
+      .start = pos,
+      .stop = pos + len,
+      .strand = bam_is_rev(aln.get()) ? '-' : '+',
     };
 
     if (curr.tid != prev.tid) {
@@ -455,38 +537,34 @@ load_coverage_counts_bam(const std::uint32_t n_threads,
     }
 
     if (width(curr) > max_width)
-      throw std::runtime_error("read " + std::string(bam_get_qname(aln)) +
-                               " covers " + std::to_string(width(curr)) +
-                               "bp; increase max width or reconsider data");
+      throw std::runtime_error(
+        std::format(bad_width_message, bam_get_qname(aln.get()), width(curr)));
 
     const auto parts = split_genomic_interval(curr, rounder, bin_size);
-
-    // add split intervals to the priority queue
-    const auto last = parts.back();  // keep a copy for test below
-    for (const auto &i : parts)
-      pq.push(i);
+    const auto last = parts.back();
+    for (auto &&p : parts)
+      pq.push(std::move(p));
 
     const auto can_pop = [&pq, &last, max_dist]() {
-      return pq.top().tid != last.tid || pq.top().pos + max_dist < last.pos;
+      return pq.top().tid != last.tid || pq.top().start + max_dist < last.start;
     };
 
-    // remove genomic interval parts from the priority queue
     while (!pq.empty() && can_pop()) {
-      const aln_pos_t curr_part = pq.top();
+      const auto curr_part = pq.top();
       pq.pop();
-      // update counts hist
       update_coverage_hist(curr_part, prev_part, coverage_hist, current_count);
       prev_part = curr_part;
     }
-    prev = curr;
+
     ++n_reads;
+    total_bases += len;
+
+    prev = curr;
   }
 
-  // take care of remaining parts in priority queue
   while (!pq.empty()) {
-    const aln_pos_t curr_part = pq.top();
+    const auto curr_part = pq.top();
     pq.pop();
-    // update counts hist
     update_coverage_hist(curr_part, prev_part, coverage_hist, current_count);
     prev_part = curr_part;
   }
