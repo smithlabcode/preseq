@@ -127,7 +127,7 @@ pop_size_main(const std::span<char *> args) -> int {
       return load_counts(infile);
     case preseq::file_format::bam:
     case preseq::file_format::sam:
-      return load_counts_bam(n_threads, infile);
+      return load_counts_bam(infile, n_threads);
     case preseq::file_format::bed:
       return load_counts_bed(infile);
     default:
