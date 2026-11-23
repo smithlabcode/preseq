@@ -151,7 +151,7 @@ sufficiently deep or duplicates removed)""";
       return load_counts(infile);
     case file_format::bam:
     case file_format::sam:
-      return load_counts_bam(n_threads, infile);
+      return load_counts_bam(infile, n_threads);
     case file_format::bed:
       return load_counts_bed(infile);
     default:
