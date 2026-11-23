@@ -52,7 +52,6 @@ find_package(Threads REQUIRED)
 
 find_package(ZLIB REQUIRED)
 find_package(HTSLIB 1.20 REQUIRED)
-add_subdirectory(src/bamxx)
 
 # header only libs in subdirs
 add_library(json INTERFACE)
@@ -72,7 +71,6 @@ set(obj_names
   load_data_for_complexity
   common
   file_format
-  Interval6
 )
 foreach(obj_name ${obj_names})
   add_library(${obj_name} OBJECT src/${obj_name}.cpp)
@@ -85,13 +83,11 @@ target_include_directories(preseq PUBLIC ${CMAKE_BINARY_DIR}) # for config.h
 target_link_libraries(preseq PUBLIC
   common
   file_format
-  Interval6
   load_data_for_complexity
   ${app_names}
   libpreseq::libpreseq_shared
   json
   CLI11
-  bamxx
   HTSLIB::HTSLIB
   ZLIB::ZLIB
 )
