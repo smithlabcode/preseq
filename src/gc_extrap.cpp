@@ -174,7 +174,7 @@ sufficiently deep or duplicates removed)""";
 
   const auto [n_reads, total_bases, coverage_hist] =
     is_mapped_reads(input_format)
-      ? load_coverage_counts_bam(n_threads, infile, seed, bin_size, max_length)
+      ? load_coverage_counts_bam(infile, n_threads, seed, bin_size, max_length)
       : load_coverage_counts(infile, seed, bin_size, max_length);
 
   // check to make sure library is not overly saturated
