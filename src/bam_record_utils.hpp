@@ -1,17 +1,4 @@
-/* Copyright (C) 2020-2023 Masaru Nakajima and Andrew D. Smith
- *
- * Authors: Masaru Nakajima and Andrew D. Smith
- *
- * This program is free software: you can redistribute it and/or
- * modify it under the terms of the GNU General Public License as
- * published by the Free Software Foundation, either version 3 of the
- * License, or (at your option) any later version.
- *
- * This program is distributed in the hope that it will be useful, but
- * WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
- * General Public License for more details.
- */
+// SPDX-License-Identifier: GPL-3.0; Copyright 2026 Andrew D Smith
 
 #ifndef SRC_BAM_RECORD_UTILS_HPP_
 #define SRC_BAM_RECORD_UTILS_HPP_
@@ -51,25 +38,6 @@ bam_is_rev(const bamxx::bam_rec &b) -> bool {
 inline auto
 bam_is_mrev(const bamxx::bam_rec &b) -> bool {
   return (b.b->core.flag & BAM_FMREVERSE) != 0;
-}
-
-#ifdef bam_get_qname
-#undef bam_get_qname
-#endif
-
-inline auto
-bam_get_qname(const bamxx::bam_rec &b) -> char * {
-  return reinterpret_cast<char *>(b.b->data);
-}
-
-#ifdef bam_get_cigar
-#undef bam_get_cigar
-#endif
-
-inline auto
-bam_get_cigar(const bamxx::bam_rec &b) -> uint32_t * {
-  // start of data + bytes for query/read name
-  return reinterpret_cast<uint32_t *>(b.b->data + b.b->core.l_qname);
 }
 
 #ifdef bam_get_seq
@@ -138,19 +106,25 @@ bam_same_orientation(const bamxx::bam_rec &a, const bamxx::bam_rec &b) -> bool {
 }
 
 auto
-truncate_overlap(const bamxx::bam_rec &a, const uint32_t overlap,
+truncate_overlap(const bamxx::bam_rec &a,
+                 const uint32_t overlap,
                  bamxx::bam_rec &c) -> int;
 
 auto
-merge_overlap(const bamxx::bam_rec &a, const bamxx::bam_rec &b,
-              const uint32_t head, bamxx::bam_rec &c) -> int;
+merge_overlap(const bamxx::bam_rec &a,
+              const bamxx::bam_rec &b,
+              const uint32_t head,
+              bamxx::bam_rec &c) -> int;
 
 auto
-merge_non_overlap(const bamxx::bam_rec &a, const bamxx::bam_rec &b,
-                  const uint32_t spacer, bamxx::bam_rec &c) -> int;
+merge_non_overlap(const bamxx::bam_rec &a,
+                  const bamxx::bam_rec &b,
+                  const uint32_t spacer,
+                  bamxx::bam_rec &c) -> int;
 
 auto
-keep_better_end(const bamxx::bam_rec &a, const bamxx::bam_rec &b,
+keep_better_end(const bamxx::bam_rec &a,
+                const bamxx::bam_rec &b,
                 bamxx::bam_rec &c) -> int;
 
 auto
@@ -168,7 +142,8 @@ void
 standardize_format(const std::string &input_format, bamxx::bam_rec &aln);
 
 void
-apply_cigar(const bamxx::bam_rec &aln, std::string &to_inflate,
+apply_cigar(const bamxx::bam_rec &aln,
+            std::string &to_inflate,
             const char inflation_symbol);
 
 void
@@ -192,11 +167,6 @@ get_l_qseq(const bamxx::bam_rec &b) -> int32_t {
 inline auto
 get_n_targets(const bamxx::bam_header &bh) -> std::size_t {
   return bh.h->n_targets;
-}
-
-inline auto
-get_qname(const bamxx::bam_rec &b) -> std::string {
-  return bam_get_qname(b);
 }
 
 inline auto
@@ -251,8 +221,8 @@ precedes_by_start(const bamxx::bam_rec &a, const bamxx::bam_rec &b) -> bool {
 }
 
 inline auto
-precedes_by_end_and_strand(const bamxx::bam_rec &a,
-                           const bamxx::bam_rec &b) -> bool {
+precedes_by_end_and_strand(const bamxx::bam_rec &a, const bamxx::bam_rec &b)
+  -> bool {
   const auto end_a = bam_endpos(a.b);
   const auto end_b = bam_endpos(b.b);
   return end_a < end_b ||
@@ -260,14 +230,14 @@ precedes_by_end_and_strand(const bamxx::bam_rec &a,
 }
 
 inline auto
-equivalent_chrom_and_start(const bamxx::bam_rec &a,
-                           const bamxx::bam_rec &b) -> bool {
+equivalent_chrom_and_start(const bamxx::bam_rec &a, const bamxx::bam_rec &b)
+  -> bool {
   return a.b->core.pos == b.b->core.pos && a.b->core.tid == b.b->core.tid;
 }
 
 inline auto
-equivalent_end_and_strand(const bamxx::bam_rec &a,
-                          const bamxx::bam_rec &b) -> bool {
+equivalent_end_and_strand(const bamxx::bam_rec &a, const bamxx::bam_rec &b)
+  -> bool {
   return bam_endpos(a.b) == bam_endpos(b.b) && bam_is_rev(a) == bam_is_rev(b);
 }
 
@@ -278,8 +248,8 @@ bam_aux_update_int(bamxx::bam_rec &b, const char tag[2], T val) -> int {
 }
 
 inline auto
-sam_hdr_tid2name(const bamxx::bam_header &hdr,
-                 const int32_t tid) -> std::string {
+sam_hdr_tid2name(const bamxx::bam_header &hdr, const int32_t tid)
+  -> std::string {
   return std::string(sam_hdr_tid2name(hdr.h, tid));
 }
 
@@ -289,18 +259,20 @@ sam_hdr_tid2len(const bamxx::bam_header &hdr, const int32_t tid) -> uint32_t {
 }
 
 inline auto
-sam_hdr_tid2name(const bamxx::bam_header &hdr,
-                 const bamxx::bam_rec &aln) -> std::string {
+sam_hdr_tid2name(const bamxx::bam_header &hdr, const bamxx::bam_rec &aln)
+  -> std::string {
   return std::string(sam_hdr_tid2name(hdr.h, aln.b->core.tid));
 }
 
 auto
-to_string(const bamxx::bam_header &hdr,
-          const bamxx::bam_rec &aln) -> std::string;
+to_string(const bamxx::bam_header &hdr, const bamxx::bam_rec &aln)
+  -> std::string;
 
 inline auto
 rlen_from_cigar(const bamxx::bam_rec &aln) -> std::size_t {
-  return bam_cigar2rlen(get_n_cigar(aln), bam_get_cigar(aln));
+  return bam_cigar2rlen(
+    get_n_cigar(aln),  //
+    reinterpret_cast<uint32_t *>(aln.b->data + aln.b->core.l_qname));
 }
 
 #endif  // SRC_BAM_RECORD_UTILS_HPP_
