@@ -196,9 +196,9 @@ sufficiently deep or duplicates removed)""";
     std::reduce(std::cbegin(coverage_hist), std::cend(coverage_hist));
   if (verbose) {
     std::println("data characteristics");
-    std::println("  total reads:             {}\n"
-                 "  total bases:             {}\n"
-                 "  bases covered (approx.): {}\n",
+    std::println("  total reads:          {}\n"
+                 "  total bases:          {}\n"
+                 "  bases covered (apx.): {}\n",
                  n_reads, total_bases, distinct_bins * bin_size);
   }
   if (!histogram_outfile.empty())
@@ -209,15 +209,15 @@ sufficiently deep or duplicates removed)""";
     const double avg_bins_per_read = total_bins / n_reads;
     std::println("estimation parameters");
     std::println("  bin size:            {}\n"
-                 "  bin step size:       {}\n"
-                 "  bp per bin:          {}\n"
+                 "  bin step size:       {:.1f}\n"
+                 "  base step size:      {}\n"
                  "  total bins:          {}\n"
                  "  bins per read:       {:.3f}\n"
                  "  distinct bins:       {}\n"
                  "  max bin coverage:    {}\n"
                  "  bins covered 1 time: {}\n",  //
                  bin_size,                       //
-                 std::round(bin_step_size),      //
+                 bin_step_size,                  //
                  base_step_size,                 //
                  total_bins,                     //
                  avg_bins_per_read,              //
@@ -245,8 +245,8 @@ sufficiently deep or duplicates removed)""";
     });
     write_complexity_curve(outfile, header, points, coverage_estimates);
   }
-  else {
-    static constexpr auto max_iter_per_boot = 10;
+  else {  // not single estimate
+    static constexpr auto max_iter_per_boot = 100;
     const auto max_iter = max_iter_per_boot * n_bootstraps;
     const auto cfa = preseq::cfa_t{
       .max_terms = max_terms,
@@ -258,10 +258,10 @@ sufficiently deep or duplicates removed)""";
       .step_size = bin_step_size,
       .max_extrap = as_frac(max_extrap, bin_size),
     };
-    if (verbose) {
-      std::println("continued fraction approximation parameters:\n{}", cfa);
-      std::println("estimating confidence intervals...");
-    }
+    if (verbose)
+      std::println("continued fraction approximation parameters:\n{}\n"
+                   "estimating confidence intervals...",
+                   cfa);
     auto boots = preseq::extrapolate_bootstrap(cfa, coverage_hist);
     auto [medians, low_ci, high_ci] = median_and_ci_md(boots, c_level);
     mult_all(bin_size, medians, low_ci, high_ci);
