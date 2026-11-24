@@ -79,7 +79,7 @@ genomic_interval::initialize(const std::string &line,
   if (chrom != prev_chrom) {
     const auto l = lookup.find(chrom);
     if (l != std::cend(lookup))
-      throw std::runtime_error("data not sorted");
+      throw std::runtime_error("genomic intervals not sorted");
     const auto curr_tid = std::size(lookup);
     lookup[chrom] = curr_tid;
     tid = curr_tid;
@@ -169,26 +169,6 @@ using genomic_interval_pq = std::priority_queue<genomic_interval,
                                                 std::vector<genomic_interval>,
                                                 std::greater<>>;
 
-[[nodiscard]] static auto
-is_ready(const genomic_interval_pq &q,
-         const genomic_interval &g,
-         const std::int64_t max_width) -> bool {
-  const auto t = q.top();
-  return t.tid != g.tid || t.stop + max_width < g.start;
-}
-
-static void
-empty_pq(genomic_interval &prev,
-         std::uint64_t &current_count,
-         std::vector<double> &hist,
-         genomic_interval_pq &q) {
-  const auto curr = q.top();
-  assert(!precedes_by_start(curr, prev));
-  q.pop();
-  update_counts_hist(curr, prev, hist, current_count);
-  prev = std::move(curr);
-}
-
 [[nodiscard]] auto
 load_counts_bed(const std::string &intervals_file)
   -> std::tuple<std::uint64_t, std::vector<double>> {
@@ -204,7 +184,7 @@ load_counts_bed(const std::string &intervals_file)
   std::vector<genomic_interval> intervals;
   genomic_interval prev;
   std::string prev_chrom;
-  int prev_tid{-1};
+  std::int32_t prev_tid{-1};
   while (getline(in, line)) {
     ++n_reads;
     genomic_interval curr;
@@ -302,59 +282,98 @@ split_genomic_interval(const genomic_interval &gi,
   // could shorten or lengthen; postcond: ends are at bin boundaries
   const hts_pos_t r_start = rounder(gi.start);
   const hts_pos_t r_stop = rounder(gi.stop);
+  assert((r_stop - r_stop) % rounder.bin_size == 0);
   std::vector<genomic_interval> parts;  // gather all the parts at bin offsets
   for (auto pos = r_start; pos < r_stop; pos += bin_size)
-    parts.emplace_back(gi.tid, pos, gi.strand);
+    parts.emplace_back(gi.tid, pos, pos + bin_size, gi.strand);
   return parts;
 }
 
-[[nodiscard]] auto
+static void
+update_coverage_hist(const auto &curr,
+                     const auto &prev,
+                     std::vector<double> &counts_hist,
+                     std::uint64_t &current_count) {
+  if (curr != prev) {
+    if (std::size(counts_hist) < current_count + 1)  // histogram too small
+      counts_hist.resize(current_count + 1, 0.0);
+    ++counts_hist[current_count];
+    current_count = 1;
+  }
+  else  // next read is same, update current_count
+    ++current_count;
+}
+
+auto
 load_coverage_counts(const std::string &infile,
                      const std::uint32_t rng_seed,
                      const std::uint32_t bin_size,
                      const std::int64_t max_width)
   -> std::tuple<std::uint64_t, std::uint64_t, std::vector<double>> {
-  std::ifstream in(infile);
-  if (!in)
-    throw std::runtime_error("problem opening file: " + infile);
+  static constexpr auto bad_width_message =
+    R"""({}: covers {}bp; increase max width)""";
+
+  // to check that chroms are together
+  std::unordered_map<std::string, int> lookup;
+
+  genomic_interval_pq pq;
+  genomic_interval prev_part;
+  genomic_interval prev;
+  std::string prev_chrom;
+  std::int32_t prev_tid{-1};
+
+  std::uint64_t current_count = 1;  // start with count of 1 for first read seen
+
+  // max dist helps identify when read parts will be sorted and can be
+  // processed; this is not the same as the full reads being sorted
+  const hts_pos_t max_dist = bin_size + max_width;
 
   std::uint64_t n_reads{};
   std::uint64_t total_bases{};
-
-  genomic_interval_pq pq;
-  genomic_interval prev;
-
-  std::uint64_t current_count{};
   std::vector<double> coverage_hist;
-  std::unordered_map<std::string, int> lookup;
 
   auto rounder = position_rounder(bin_size, rng_seed);
 
-  std::string prev_chrom;
-  std::int32_t prev_tid{-1};
+  std::ifstream in(infile);
+  if (!in)
+    throw std::runtime_error("failed to open: " + infile);
 
   std::string line;
   while (std::getline(in, line)) {
     genomic_interval curr;
     curr.initialize(line, prev_chrom, prev_tid, lookup);
-    total_bases += std::size(curr);
+    if (width(curr) > max_width)
+      throw std::runtime_error(
+        std::format(bad_width_message, to_string(curr), width(curr)));
+    const auto len = std::size(curr);
+    const auto parts = split_genomic_interval(curr, rounder, bin_size);
+    const auto last = parts.back();
+    for (auto &&p : parts)
+      pq.push(std::move(p));
+
+    const auto can_pop = [&pq, &last, max_dist]() {
+      return pq.top().tid != last.tid || pq.top().start + max_dist < last.start;
+    };
+
+    while (!pq.empty() && can_pop()) {
+      const auto curr_part = pq.top();
+      pq.pop();
+      update_coverage_hist(curr_part, prev_part, coverage_hist, current_count);
+      prev_part = curr_part;
+    }
+
     ++n_reads;
-    if (curr < prev)
-      throw std::runtime_error("input not sorted");
-    auto splits = split_genomic_interval(curr, rounder, bin_size);
-    if (splits.empty())
-      continue;
-    const auto last = splits.back();
-    for (auto &&i : splits)
-      pq.push(std::move(i));
-    while (!pq.empty() && is_ready(pq, last, max_width))
-      empty_pq(prev, current_count, coverage_hist, pq);
+    total_bases += len;
+
     prev = curr;
   }
 
-  while (!pq.empty())
-    empty_pq(prev, current_count, coverage_hist, pq);
-
+  while (!pq.empty()) {
+    const auto curr_part = pq.top();
+    pq.pop();
+    update_coverage_hist(curr_part, prev_part, coverage_hist, current_count);
+    prev_part = curr_part;
+  }
   return std::make_tuple(n_reads, total_bases, std::move(coverage_hist));
 }
 
@@ -432,7 +451,6 @@ load_counts_bam(const std::string &infile,
     update_counts_hist_bam(curr, prev, counts_hist, current_count);
     prev = curr;
   }
-  // update_counts_hist_bam(curr, prev, counts_hist, current_count);
 
   // account for the last read
   if (std::size(counts_hist) < current_count + 1)
@@ -440,21 +458,6 @@ load_counts_bam(const std::string &infile,
   ++counts_hist[current_count];
 
   return std::make_tuple(n_reads, std::move(counts_hist));
-}
-
-static void
-update_coverage_hist(const auto &curr,
-                     const auto &prev,
-                     std::vector<double> &counts_hist,
-                     std::uint64_t &current_count) {
-  if (curr != prev) {
-    if (std::size(counts_hist) < current_count + 1)  // histogram too small
-      counts_hist.resize(current_count + 1, 0.0);
-    ++counts_hist[current_count];
-    current_count = 1;
-  }
-  else  // next read is same, update current_count
-    ++current_count;
 }
 
 auto
