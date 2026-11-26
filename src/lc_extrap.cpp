@@ -220,7 +220,7 @@ sufficiently deep or duplicates removed)""";
       .max_extrap = max_extrap,
     };
     if (verbose) {
-      std::println("continued fraction approximation parameters:\n{}", cfa);
+      std::println("continued fraction approximation parameters:\n{}\n", cfa);
       std::println("estimating confidence intervals...");
     }
     auto boots = preseq::extrapolate_bootstrap(cfa, counts_hist);
