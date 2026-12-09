@@ -53,7 +53,7 @@ bound_pop_main(const std::span<char *> args) -> int {
   // NOLINTBEGIN(*-avoid-magic-numbers)
   std::size_t max_num_points = 10;
   double tolerance = 1e-20;
-  std::size_t n_bootstraps = 500;
+  std::size_t n_samples = 500;
   double c_level = 0.95;
   constexpr std::size_t max_iter = 100;
   std::uint32_t seed = 408;
@@ -91,11 +91,11 @@ bound_pop_main(const std::span<char *> args) -> int {
     ->option_text("INT")
     ->check(CLI::PositiveNumber);
   // app.add_option("-t,--tol", tolerance, "numerical tolerance");
-  app.add_option("-n,--boots", n_bootstraps, "number of bootstraps");
+  app.add_option("-n,--boots", n_samples, "number of samples");
   app.add_option("-c,--cval", c_level, "level for confidence intervals")
     ->ignore_underscore();
   app.add_option("-r,--seed", seed, "seed for random number generator");
-  app.add_flag("-q,--quick", quick_mode, "no bootstraps when making estimates");
+  app.add_flag("-q,--quick", quick_mode, "no samples when making estimates");
   app.add_flag("-v,--verbose", verbose, "print moments and boostraps with output");
   // clang-format on
 
@@ -137,7 +137,7 @@ bound_pop_main(const std::span<char *> args) -> int {
 
   auto measure_moments = preseq::get_measure_moments(counts_hist);
 
-  std::vector<nlohmann::json> bootstraps;
+  std::vector<nlohmann::json> samples;
   nlohmann::json output;
 
   if (quick_mode) {
@@ -168,12 +168,11 @@ bound_pop_main(const std::span<char *> args) -> int {
     };
   }
   else {
-    // do bootstraps
-    std::mt19937 gen{seed};
+    // do samples
     std::vector<double> quad_estimates;
-    const auto lim = std::min(max_iter, n_bootstraps);
+    const auto lim = std::min(max_iter, n_samples);
     for (auto i = 0u; i < lim; ++i) {
-      auto sample_hist = preseq::resample_hist(gen, counts_hist);
+      auto sample_hist = preseq::resample_hist(counts_hist, seed);
       const double sampled_distinct =
         std::reduce(std::cbegin(sample_hist), std::cend(sample_hist));
 
@@ -201,7 +200,7 @@ bound_pop_main(const std::span<char *> args) -> int {
                            std::cbegin(points), 0.0, std::plus{}, term);
       estimated_unobs = std::max(estimated_unobs, 0.0) + sampled_distinct;
       if (verbose)
-        bootstraps.push_back(nlohmann::json({
+        samples.push_back(nlohmann::json({
           {"bootstrapped_moments", bootstrap_moments},
           {"moment_sequence", to_string(obs_mom_seq)},
           {"points", points},
@@ -231,7 +230,7 @@ bound_pop_main(const std::span<char *> args) -> int {
   output["max_count"] = std::size(counts_hist) - 1;
   output["observed_moments"] = measure_moments;
   if (verbose && !quick_mode)
-    output["bootstraps"] = bootstraps;
+    output["samples"] = samples;
   std::println(out, "{}", output.dump(4));
   return EXIT_SUCCESS;
 }
