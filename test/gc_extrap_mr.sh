@@ -6,7 +6,7 @@ infile=data/SRR1003759_5M_subset.mr
 outdir=gc_extrap_mr_out
 if [[ -e "${infile}" ]]; then
     mkdir -p ${outdir}
-    ${prog} gc_extrap -o ${outdir}/out.txt ${infile}
+    ${prog} gc_extrap --seed 0 -o ${outdir}/out.txt ${infile}
     x=$(md5sum --ignore-missing -c test/md5sum.txt | \
             grep "${outdir}" | \
             grep -c "OK$")
