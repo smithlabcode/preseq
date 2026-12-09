@@ -45,8 +45,8 @@ static constexpr auto c_level = 0.95;
 static constexpr auto max_extrap = 10'000'000'000'000LU;
 static constexpr auto max_terms = 20;
 static constexpr auto max_terms_max = 100;
-static constexpr auto n_bootstraps = 100;
-static constexpr auto n_bootstraps_max = 10'000;
+static constexpr auto n_samples = 100;
+static constexpr auto n_samples_max = 10'000;
 static constexpr auto n_points = 1'000LU;
 static constexpr auto step_size = 1'000'000UL;
 static constexpr auto max_step_size = 100'000'000UL;
@@ -77,7 +77,7 @@ sufficiently deep or duplicates removed)""";
   std::uint32_t bin_size{gc_extrap_defaults::bin_size};
   std::uint32_t max_length{gc_extrap_defaults::max_length};
   std::uint64_t max_extrap{};
-  std::uint32_t n_bootstraps{gc_extrap_defaults::n_bootstraps};
+  std::uint32_t n_samples{gc_extrap_defaults::n_samples};
   std::uint64_t n_points{gc_extrap_defaults::n_points};
   double c_level{gc_extrap_defaults::c_level};
   double base_step_size{};
@@ -134,9 +134,9 @@ sufficiently deep or duplicates removed)""";
   app.add_option("-p,--points", n_points, "number of estimation points (excludes step size)")
     ->option_text("UINT")
     ->excludes(step_size_opt);
-  app.add_option("-n,--boots", n_bootstraps, "number of bootstraps for confidence interval")
-    ->option_text(std::format("[{}]", gc_extrap_defaults::n_bootstraps))
-    ->check(CLI::Range(1, gc_extrap_defaults::n_bootstraps_max));
+  app.add_option("-n,--samples", n_samples, "number of samples for confidence interval")
+    ->option_text(std::format("[{}]", gc_extrap_defaults::n_samples))
+    ->check(CLI::Range(1, gc_extrap_defaults::n_samples_max));
   const auto c_level_opt =
   app.add_option("-c,--cval", c_level, "level for confidence intervals (0.5 to 1.0)")
     ->option_text(std::format("[{}]", gc_extrap_defaults::c_level))
@@ -146,7 +146,7 @@ sufficiently deep or duplicates removed)""";
     ->check(CLI::Range(1, gc_extrap_defaults::max_terms_max));
   app.add_option("-r,--seed", seed, "random number seed (default: no seed)")
     ->option_text(" ");
-  app.add_flag("-q,--quick", single_estimate, "no bootstraps (no confidence intervals)")
+  app.add_flag("-q,--quick", single_estimate, "no samples (no confidence intervals)")
     ->option_text(" ")
     ->excludes(c_level_opt);
   app.add_flag("-d,--defects", allow_defects, "allow defects in estimators");
@@ -247,13 +247,13 @@ sufficiently deep or duplicates removed)""";
   }
   else {  // not single estimate
     static constexpr auto max_iter_per_boot = 100;
-    const auto max_iter = max_iter_per_boot * n_bootstraps;
+    const auto max_iter = max_iter_per_boot * n_samples;
     const auto cfa = preseq::cfa_t{
       .max_terms = max_terms,
       .diagonal = diagonal,
       .allow_defects = allow_defects,
       .rng_seed = seed,
-      .target_bootstraps = n_bootstraps,
+      .target_samples = n_samples,
       .max_iterations = max_iter,
       .step_size = bin_step_size,
       .max_extrap = as_frac(max_extrap, bin_size),
@@ -262,8 +262,8 @@ sufficiently deep or duplicates removed)""";
       std::println("continued fraction approximation parameters:\n{}\n"
                    "estimating confidence intervals...",
                    cfa);
-    auto boots = preseq::extrapolate_bootstrap(cfa, coverage_hist);
-    auto [medians, low_ci, high_ci] = median_and_ci_md(boots, c_level);
+    auto samples = preseq::extrapolate_samples(cfa, coverage_hist);
+    auto [medians, low_ci, high_ci] = median_and_ci_md(samples, c_level);
     mult_all(bin_size, medians, low_ci, high_ci);
     auto points = get_points(std::ssize(medians), base_step_size);
     points.insert(std::cbegin(points), 0.0);

@@ -9,6 +9,7 @@
 
 #include <CLI11/CLI11.hpp>
 #include <libpreseq.hpp>
+#include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -24,31 +25,40 @@
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
+
+namespace pop_size_defaults {
+static constexpr auto c_level = 0.95;
+static constexpr auto max_extrap = 10'000'000'000LU;
+static constexpr auto max_terms = 20;
+static constexpr auto max_terms_max = 100;
+static constexpr auto n_samples = 1000;
+static constexpr auto n_samples_max = 10'000;
+static constexpr auto step_size = 1'000'000UL;
+static constexpr auto max_step_size = 100'000'000UL;
+static constexpr auto fold_extrap = 10'000.0;
+static constexpr auto fold_extrap_max = 100'000.0;
+}  // namespace pop_size_defaults
 
 auto
 pop_size_main(const std::span<char *> args) -> int {
   static constexpr auto cmd_name = "pop_size";
   static constexpr auto diagonal{0};
-  static constexpr auto max_extrap_default = 10'000'000'000.0;
-  static constexpr auto max_terms_default = 100;
-  static constexpr auto step_size_default = 1'000'000.0;
-  static constexpr auto n_bootstraps_default = 100;
-  static constexpr auto c_level_default = 0.95;
+  static constexpr auto epsilon = std::numeric_limits<double>::epsilon();
   static constexpr auto min_required_counts = 4;
-  static const std::string min_required_counts_error_message =
-    std::format("max count before zero is less than min required count ({}) "
-                "duplicates removed",
-                min_required_counts);
+  static constexpr auto min_required_counts_error_message =
+    R"""(max count before zero is les than min required count (4), sample not
+sufficiently deep or duplicates removed)""";
 
   std::string outfile;
   std::string infile;
 
-  std::uint64_t max_terms{max_terms_default};
-  double max_extrap{max_extrap_default};
-  double step_size{step_size_default};
-  std::size_t n_bootstraps{n_bootstraps_default};
-  double c_level{c_level_default};
+  std::uint64_t max_terms{pop_size_defaults::max_terms};
+  double fold_extrap{pop_size_defaults::fold_extrap};
+  double step_size{pop_size_defaults::step_size};
+  std::size_t n_samples{pop_size_defaults::n_samples};
+  double c_level{pop_size_defaults::c_level};
   std::uint32_t seed{};
 
   bool verbose{};
@@ -71,7 +81,7 @@ pop_size_main(const std::span<char *> args) -> int {
   // NOLINTBEGIN(cppcoreguidelines-avoid-magic-numbers)
   app.formatter(std::make_shared<preseq_formatter>());
   app.get_formatter()->column_width(24);
-  app.get_formatter()->long_option_alignment_ratio(0.20);
+  app.get_formatter()->long_option_alignment_ratio(0.28);
   // NOLINTEND(cppcoreguidelines-avoid-magic-numbers)
 
   // clang-format off
@@ -84,16 +94,20 @@ pop_size_main(const std::span<char *> args) -> int {
   app.add_option("-o,--output", outfile, "output filename (directory must exist)")
     ->option_text("FILE")
     ->required();
-  app.add_option("-e,--extrap", max_extrap, "maximum extrapolation (must be integer)")
-    ->option_text("INT")
-    ->check(CLI::PositiveNumber);
+  app.add_option("-e,--extrap", fold_extrap, "maximum fold extrapolation")
+    ->option_text("FLOAT")
+    ->check(CLI::Range(epsilon, pop_size_defaults::fold_extrap_max));
   app.add_option("-s,--step", step_size, "extrapolation step size");
-  app.add_option("-n,--boots", n_bootstraps, "number of bootstraps");
+  app.add_option("-n,--samples", n_samples, "number of samples");
   app.add_option("-c,--cval", c_level, "level for confidence intervals");
   app.add_option("-x,--terms", max_terms, "maximum terms in estimator");
   app.add_option("-r,--seed", seed, "seed for random number generator");
-  app.add_flag("-q,--quick", single_estimate, "no bootstraps for confidence intervals");
-  app.add_flag("-d,--defects", allow_defects, "no testing for defects");
+  app.add_option("--threads", n_threads,
+                 std::format("threads for parsing BAM (this machine supports: {})",
+                             std::thread::hardware_concurrency()))
+    ->option_text(std::format("[{}]", n_threads));
+  app.add_flag("-q,--quick", single_estimate, "do not estimate confidence intervals");
+  app.add_flag("-d,--defects", allow_defects, "allow defects in estimators");
   app.add_flag("-v,--verbose", verbose, "print more info");
   // clang-format on
 
@@ -102,11 +116,6 @@ pop_size_main(const std::span<char *> args) -> int {
     return EXIT_SUCCESS;
   }
   CLI11_PARSE(app, std::ssize(args), argv);
-
-  if (!positive_integer(max_extrap)) {
-    std::println("not integer: {}", max_extrap);
-    return EXIT_FAILURE;
-  }
 
   const auto [input_format, input_descr] = get_file_format(infile);
   if (is_unknown(input_format)) {
@@ -135,38 +144,34 @@ pop_size_main(const std::span<char *> args) -> int {
     }
   }();
 
-  const std::uint64_t max_observed_count = std::size(counts_hist) - 1;
-  const auto distinct_reads =
-    std::accumulate(std::cbegin(counts_hist), std::cend(counts_hist), 0.0);
+  const auto distinct_obs =
+    std::reduce(std::cbegin(counts_hist), std::cend(counts_hist));
 
   // ensure that the max terms are acceptable
   const auto first_zero = preseq::get_first_zero(counts_hist);
   max_terms = std::min(max_terms, first_zero - 1);
   max_terms = max_terms - (max_terms % 2 == 1);
-  if (max_extrap == 0.0)
-    max_extrap = max_extrap_default * distinct_reads;
+  const auto max_extrap = fold_extrap * distinct_obs;
 
   /// ADS: need logic for this
-  // const auto step_size = as_frac(max_extrap - distinct_reads,
+  // const auto step_size = as_frac(max_extrap - distinct_obs,
   // n_desired_steps);
   const auto distinct_counts =
     std::ranges::count_if(counts_hist, [](const auto x) { return x > 0.0; });
 
-  if (verbose)
-    std::println("TOTAL READS     = {}"
-                 "DISTINCT READS  = {}"
-                 "DISTINCT COUNTS = {}"
-                 "MAX COUNT       = {}"
-                 "COUNTS OF 1     = {}"
-                 "MAX TERMS       = {}",
-                 n_observations,      //
-                 distinct_reads,      //
-                 distinct_counts,     //
-                 distinct_counts,     //
-                 max_observed_count,  //
-                 counts_hist[1],      //
-                 max_terms            //
-    );
+  if (verbose) {
+    std::println("data characteristics");
+    std::println("  total reads:     {}\n"
+                 "  distinct reads:  {}\n"
+                 "  reads seen once: {}\n"
+                 "  distinct counts: {}\n"
+                 "  max count:       {}\n",
+                 n_observations,               //
+                 distinct_obs,                 //
+                 counts_hist[1],               //
+                 distinct_counts,              //
+                 std::size(counts_hist) - 1);  // max_observed_count
+  }
 
   // check to make sure library is not overly saturated
   const double two_fold_extrap = preseq::good_toulmin_2x(counts_hist);
@@ -179,71 +184,70 @@ pop_size_main(const std::span<char *> args) -> int {
   if (max_terms < min_required_counts)
     throw std::runtime_error(min_required_counts_error_message);
 
-  if (verbose)
-    std::println("[ESTIMATING YIELD CURVE]");
-
   if (single_estimate) {
+    if (verbose)
+      std::println("estimating yield curve...");
     const auto estimates = preseq::extrapolate_once(
       counts_hist, max_terms, diagonal, allow_defects, step_size, max_extrap);
     if (estimates.empty())
       throw std::runtime_error(
         "single estimate failed, run full mode for estimates");
 
-    std::ofstream of;
-    if (!outfile.empty())
-      of.open(outfile.data());
-    std::ostream out(outfile.empty() ? std::cout.rdbuf() : of.rdbuf());
+    const auto output_data = nlohmann::json({
+      {"total_observations", std::size(estimates) * step_size},
+      {"population_size", estimates.back()},
+    });
 
-    std::println(out, "TOTAL_READS\tEXPECTED_DISTINCT");
-    std::println(out, "0\t0");
-    for (auto i = 0LU; i < std::size(estimates); ++i)
-      std::println(out, "{}\t{}",
-                   std::round(static_cast<double>(i + 1) * step_size),
-                   estimates[i]);
+    std::ofstream out(outfile);
+    if (!out)
+      throw std::runtime_error("failed to open output file: " + outfile);
+
+    std::println(out, "{}", output_data.dump(4));
   }
   else {
-    if (verbose)
-      std::println("[BOOTSTRAPPING HISTOGRAM]");
-
-    const std::uint64_t max_iter = 100 * n_bootstraps;
+    static constexpr auto max_iter_per_sample = 10;
+    const auto max_iter = max_iter_per_sample * n_samples;
     const auto cfa = preseq::cfa_t{
       .max_terms = max_terms,
       .diagonal = diagonal,
       .allow_defects = allow_defects,
       .rng_seed = seed,
-      .target_bootstraps = n_bootstraps,
+      .target_samples = n_samples,
       .max_iterations = max_iter,
       .step_size = step_size,
       .max_extrap = max_extrap,
     };
-    const auto estimates = extrapolate_bootstrap(cfa, counts_hist);
-    if (verbose)
-      std::println("[COMPUTING CONFIDENCE INTERVALS]");
-    auto [medians, lower_ci_lognorms, upper_ci_lognorms] =
-      median_and_ci_md(estimates, c_level);
-    if (verbose)
-      std::println("[WRITING OUTPUT]");
-
-    std::ofstream of;
-    if (!outfile.empty())
-      of.open(outfile);
-    std::ostream out(outfile.empty() ? std::cout.rdbuf() : of.rdbuf());
-    if (!outfile.empty() && !out)
-      throw std::runtime_error("failed to open outfile file: " + outfile);
-
+    if (verbose) {
+      std::println("continued fraction approximation parameters:\n{}\n", cfa);
+      std::println("estimating confidence intervals...");
+    }
+    auto samples = preseq::extrapolate_samples(cfa, counts_hist);
+    auto [medians, low_ci, high_ci] = median_and_ci_md(samples, c_level);
     const std::uint64_t n_ests = std::size(medians) - 1;
     if (n_ests < 2)
       throw std::runtime_error("problem with number of estimates in pop_size");
 
     const bool converged = (medians[n_ests] - medians[n_ests - 1] < 1.0);
+    const auto trunc = [](const auto x, const auto dig) {
+      const auto mult = std::pow(10, dig);
+      return std::round(x * mult) / mult;
+    };
+    const auto c_level_int = std::round(c_level * 100);
+    const auto low_label = std::format("lower_{}ci", c_level_int);
+    const auto high_label = std::format("upper_{}ci", c_level_int);
+    const auto output_data = nlohmann::json({
+      {"total_observations", std::size(medians) * step_size},
+      {"population_size", trunc(medians.back(), 2)},
+      {low_label, trunc(low_ci.back(), 2)},
+      {high_label, trunc(high_ci.back(), 2)},
+      {"converged", converged},
+    });
 
-    std::println(out, "pop_size_estimate\t"
-                      "lower_ci\t"
-                      "upper_ci");
-    std::println(out, "{}\t{}\t{}", medians.back(), lower_ci_lognorms.back(),
-                 upper_ci_lognorms.back());
-    if (!converged)
-      std::println(out, "\tnot_converged");
+    std::ofstream out(outfile);
+    if (!out)
+      throw std::runtime_error("failed to open output file: " + outfile);
+
+    std::println(out, "{}", output_data.dump(4));
   }
   return EXIT_SUCCESS;
 }
