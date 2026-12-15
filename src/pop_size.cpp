@@ -60,7 +60,7 @@ sufficiently deep or duplicates removed)""";
   double step_size{pop_size_defaults::step_size};
   std::size_t n_samples{pop_size_defaults::n_samples};
   double c_level{pop_size_defaults::c_level};
-  std::uint32_t seed{};
+  std::uint32_t seed{std::numeric_limits<std::uint32_t>::max()};
 
   bool verbose{};
   bool single_estimate{};

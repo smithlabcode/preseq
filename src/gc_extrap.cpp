@@ -81,7 +81,7 @@ sufficiently deep or duplicates removed)""";
   std::uint64_t n_points{gc_extrap_defaults::n_points};
   double c_level{gc_extrap_defaults::c_level};
   double base_step_size{};
-  std::uint32_t seed{};
+  std::uint32_t seed{std::numeric_limits<std::uint32_t>::max()};
 
   bool allow_defects{};
   bool verbose{};

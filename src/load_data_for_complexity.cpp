@@ -265,9 +265,13 @@ struct position_rounder {
   std::mt19937 gen;
   std::uniform_real_distribution<double> d{0.0, 1.0};
   std::uint64_t bin_size{};
-  explicit position_rounder(const std::uint64_t bin_size,
-                            const std::uint32_t seed = 0) :
-    gen(seed > 0 ? seed : (std::random_device())()), bin_size{bin_size} {}
+  explicit position_rounder(
+    const std::uint64_t bin_size,
+    const std::uint32_t seed = std::numeric_limits<std::uint32_t>::max()) :
+    gen(seed != std::numeric_limits<std::uint32_t>::max()
+          ? seed
+          : (std::random_device())()),
+    bin_size{bin_size} {}
   [[nodiscard]] auto
   operator()(const auto position) -> double {
     const auto frac = d(gen);

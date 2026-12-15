@@ -53,7 +53,7 @@ bound_pop_main(const std::span<char *> args) -> int {
   std::size_t n_samples = 500;
   double c_level = 0.95;
   constexpr std::size_t max_iter = 100;
-  std::uint32_t seed = 408;
+  std::uint32_t seed{std::numeric_limits<std::uint32_t>::max()};
   // NOLINTEND(*-avoid-magic-numbers)
 
   std::uint32_t n_threads{1};
