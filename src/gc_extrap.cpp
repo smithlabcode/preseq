@@ -146,20 +146,21 @@ sufficiently deep or duplicates removed)""";
     ->check(CLI::Range(1, gc_extrap_defaults::max_terms_max));
   app.add_option("-r,--seed", seed, "random number seed (default: no seed)")
     ->option_text(" ");
+  app.add_option("--hist", histogram_outfile, "save coverage histogram (for debugging)")
+    ->group("") // Hidden option
+    ->option_text("FILE");
   app.add_flag("-q,--quick", single_estimate, "no samples (no confidence intervals)")
     ->option_text(" ")
     ->excludes(c_level_opt);
   app.add_flag("-d,--defects", allow_defects, "allow defects in estimators");
   app.add_flag("-v,--verbose", verbose, "print more info");
-  app.add_option("--hist", histogram_outfile, "write coverage counts histogram here")
-    ->option_text("FILE");
   // clang-format on
 
   if (std::ssize(args) < 2) {
     std::println("{}", app.help());
     return EXIT_SUCCESS;
   }
-  CLI11_PARSE(app, std::ssize(args), app.ensure_utf8(std::data(args)));
+  CLI11_PARSE(app, std::ssize(args), std::data(args));
 
   const auto [input_format, input_descr] = get_file_format(infile);
   if (is_unknown(input_format)) {
