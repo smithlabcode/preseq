@@ -1,27 +1,25 @@
 // SPDX-License-Identifier: GPL-3.0; Copyright 2026 Andrew D Smith
 
 #include "lc_extrap.hpp"
-
 #include "cli_common.hpp"
 #include "common.hpp"
 #include "file_format.hpp"
 #include "load_data_for_complexity.hpp"
 
-#include <CLI11/CLI11.hpp>
 #include <libpreseq.hpp>
 
 #include <algorithm>
-#include <cmath>
 #include <cstdint>
 #include <cstdlib>
-#include <fstream>
+#include <format>
 #include <iterator>
-#include <memory>
+#include <limits>
 #include <numeric>
 #include <print>
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 constexpr auto lc_extrap_footer_msg =

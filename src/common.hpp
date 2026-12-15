@@ -3,21 +3,18 @@
 #ifndef SRC_COMMON_HPP_
 #define SRC_COMMON_HPP_
 
-#include <algorithm>
-#include <cctype>
-#include <cstddef>
+#include <cmath>
 #include <cstdint>
+#include <format>
 #include <fstream>
-#include <initializer_list>
 #include <iterator>
-#include <numeric>
 #include <print>
-#include <random>
 #include <ranges>
 #include <span>
-#include <sstream>
 #include <stdexcept>
 #include <string>
+#include <tuple>
+#include <variant>
 #include <vector>
 
 /// get n points at s and at natural number multiples of s

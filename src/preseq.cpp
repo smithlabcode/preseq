@@ -3,7 +3,6 @@
 #include "bound_pop.hpp"
 #include "c_curve.hpp"
 #include "cli_common.hpp"
-#include "common.hpp"
 #include "gc_extrap.hpp"
 #include "lc_extrap.hpp"
 #include "pop_size.hpp"
@@ -11,14 +10,16 @@
 #include <config.h>
 #include <license.h>
 
-#include <CLI11/CLI11.hpp>
-
 #include <cstdlib>
-#include <iostream>
+#include <exception>
+#include <functional>
+#include <iterator>
 #include <memory>
 #include <print>
 #include <span>
 #include <string>
+#include <type_traits>
+#include <vector>
 
 const auto description =
   R"(Estimate complexity characteristics of a DNA sequencing library.

@@ -7,8 +7,9 @@
 #include "file_format.hpp"
 #include "load_data_for_complexity.hpp"
 
-#include <CLI11/CLI11.hpp>
 #include <libpreseq.hpp>
+
+#include <CLI11/CLI11.hpp>
 #include <nlohmann/json.hpp>
 
 #include <algorithm>

@@ -4,6 +4,7 @@
 
 #include <CLI11/CLI11.hpp>
 
+#include <format>
 #include <memory>
 #include <string>
 
@@ -16,7 +17,7 @@ setup_app(CLI::App &app,
           const double alignment_ratio) -> void {
   app.description(about_msg);
   app.failure_message(
-      [cmd_name](const CLI::App *a, const CLI::Error &b) -> std::string {
+    [cmd_name](const CLI::App *a, const CLI::Error &b) -> std::string {
       return std::format("preseq command: {}\n", cmd_name) +
              CLI::FailureMessage::simple(a, b);
     });

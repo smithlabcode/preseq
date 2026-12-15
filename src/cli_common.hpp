@@ -7,18 +7,14 @@
 
 #include <CLI11/CLI11.hpp>
 
-#include <cctype>
 #include <cstddef>
 #include <cstdint>
-#include <fstream>
-#include <initializer_list>
+#include <functional>
 #include <iterator>
 #include <map>
-#include <memory>
-#include <numeric>
-#include <random>
 #include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {

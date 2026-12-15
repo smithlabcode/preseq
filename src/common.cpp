@@ -2,15 +2,11 @@
 
 #include "common.hpp"
 
-#include <libpreseq.hpp>
-
 #include <algorithm>
 #include <cassert>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <iostream>
-#include <random>
 #include <string>
 #include <tuple>
 #include <utility>

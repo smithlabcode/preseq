@@ -1,30 +1,26 @@
 // SPDX-License-Identifier: GPL-3.0; Copyright 2026 Andrew D Smith
 
 #include "bound_pop.hpp"
-
 #include "cli_common.hpp"
 #include "common.hpp"
 #include "file_format.hpp"
 #include "load_data_for_complexity.hpp"
 
-#include <libpreseq.hpp>
-
-#include <CLI11/CLI11.hpp>
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
-#include <exception>
+#include <format>
 #include <fstream>
 #include <functional>
 #include <iostream>
 #include <iterator>
-#include <memory>  // IWYU pragma: keep
+#include <libpreseq.hpp>
+#include <memory>
 #include <numeric>
 #include <print>
-#include <random>
 #include <span>
 #include <stdexcept>
 #include <string>

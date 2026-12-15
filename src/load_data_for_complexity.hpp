@@ -3,7 +3,6 @@
 #ifndef SRC_LOAD_DATA_FOR_COMPLEXITY_HPP_
 #define SRC_LOAD_DATA_FOR_COMPLEXITY_HPP_
 
-#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <tuple>
