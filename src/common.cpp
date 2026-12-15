@@ -32,7 +32,7 @@ quantile_from_sorted(const std::span<T> &data,
   assert(std::ranges::is_sorted(data));
   const auto index = f * static_cast<double>(n - 1);
   const std::size_t lhs = std::floor(index);
-  const auto delta = index - lhs;
+  const auto delta = index - static_cast<double>(lhs);
   if (n == 0 || data.empty())
     return 0.0;
   return static_cast<std::uint64_t>(lhs + 1) == n
