@@ -283,7 +283,7 @@ struct position_rounder {
 static auto
 split_genomic_interval(const genomic_interval &gi,
                        position_rounder &rounder,
-                       const std::uint64_t bin_size)
+                       const hts_pos_t bin_size)
   -> std::vector<genomic_interval> {
   // could shorten or lengthen; postcond: ends are at bin boundaries
   const hts_pos_t r_start = rounder(gi.start);
@@ -314,7 +314,8 @@ auto
 load_coverage_counts(const std::string &infile,
                      const std::uint32_t rng_seed,
                      const std::uint32_t bin_size,
-                     const std::int64_t max_width)
+                     const std::int64_t max_width,
+                     const bool use_strand)
   -> std::tuple<std::uint64_t, std::uint64_t, std::vector<double>> {
   static constexpr auto bad_width_message =
     R"""({}: covers {}bp; increase max width)""";
@@ -348,6 +349,8 @@ load_coverage_counts(const std::string &infile,
   while (std::getline(in, line)) {
     genomic_interval curr;
     curr.initialize(line, prev_chrom, prev_tid, lookup);
+    if (!use_strand)  // ADS: if no request to use strand, set it to '+'
+      curr.strand = '+';
     if (width(curr) > max_width)
       throw std::runtime_error(
         std::format(bad_width_message, to_string(curr), width(curr)));
@@ -471,7 +474,8 @@ load_coverage_counts_bam(const std::string &infile,
                          const std::uint32_t rng_seed,
                          const std::uint32_t bin_size,
                          const std::int64_t max_width,
-                         [[maybe_unused]] const std::uint32_t n_threads)
+                         const std::uint32_t n_threads,
+                         const bool use_strand)
   -> std::tuple<std::uint64_t, std::uint64_t, std::vector<double>> {
   static constexpr auto bad_width_message =
     R"""({}: covers {}bp; increase max width)""";
@@ -536,7 +540,8 @@ load_coverage_counts_bam(const std::string &infile,
       .tid = aln.get()->core.tid,
       .start = pos,
       .stop = pos + len,
-      .strand = bam_is_rev(aln.get()) ? '-' : '+',
+      // ADS: if no request to use strand, set it to '+'
+      .strand = use_strand && bam_is_rev(aln.get()) ? '-' : '+',
     };
 
     if (curr.tid != prev.tid) {
