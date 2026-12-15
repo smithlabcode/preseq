@@ -77,7 +77,7 @@ sufficiently deep or duplicates removed)""";
   CLI::App app;
   setup_app(app, lc_extrap_about_msg, cmd_name,
             std::ssize(args) > 1 ? lc_extrap_footer_msg : ""s,  //
-            22, 0.20);  // NOLINT(cppcoreguidelines-avoid-magic-numbers)
+            24, 0.20);  // NOLINT(cppcoreguidelines-avoid-magic-numbers)
 
   // clang-format off
   app.set_help_flag("-h,--help", "print a detailed help message and exit");
@@ -128,7 +128,7 @@ sufficiently deep or duplicates removed)""";
     std::println("{}", app.help());
     return EXIT_SUCCESS;
   }
-  CLI11_PARSE(app, std::ssize(args), app.ensure_utf8(std::data(args)));
+  CLI11_PARSE(app, std::ssize(args), std::data(args));
 
   const auto [input_format, input_descr] = get_file_format(infile);
   if (is_unknown(input_format)) {
