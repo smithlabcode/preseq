@@ -12,7 +12,6 @@
 #include <cstdint>
 #include <cstdlib>
 #include <format>
-#include <functional>
 #include <iterator>
 #include <memory>
 #include <numeric>
@@ -20,6 +19,8 @@
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <tuple>
+#include <utility>
 #include <vector>
 
 auto

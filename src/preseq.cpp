@@ -12,13 +12,11 @@
 
 #include <cstdlib>
 #include <exception>
-#include <functional>
 #include <iterator>
 #include <memory>
 #include <print>
 #include <span>
 #include <string>
-#include <type_traits>
 #include <vector>
 
 const auto description =

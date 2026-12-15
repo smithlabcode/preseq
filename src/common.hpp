@@ -7,14 +7,12 @@
 #include <cstdint>
 #include <format>
 #include <fstream>
-#include <iterator>
 #include <print>
 #include <ranges>
 #include <span>
 #include <stdexcept>
 #include <string>
 #include <tuple>
-#include <variant>
 #include <vector>
 
 /// get n points at s and at natural number multiples of s
