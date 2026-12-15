@@ -33,7 +33,7 @@ since then.
 
 namespace lc_extrap_defaults {
 static constexpr auto c_level = 0.90;
-static constexpr auto max_extrap = 10'000'000'000LU;
+static constexpr auto max_extrap = 100'000'000'000LU;
 static constexpr auto max_terms = 20;
 static constexpr auto max_terms_max = 100;
 static constexpr auto n_samples = 100;
