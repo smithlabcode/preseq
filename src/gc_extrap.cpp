@@ -41,7 +41,7 @@ mult_all(const auto x, auto &&...args) {
 }
 
 namespace gc_extrap_defaults {
-static constexpr auto c_level = 0.95;
+static constexpr auto c_level = 0.90;
 static constexpr auto max_extrap = 10'000'000'000'000LU;
 static constexpr auto max_terms = 20;
 static constexpr auto max_terms_max = 100;
