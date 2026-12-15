@@ -18,6 +18,7 @@
 #include <iostream>
 #include <iterator>
 #include <libpreseq.hpp>
+#include <limits>
 #include <memory>
 #include <numeric>
 #include <print>

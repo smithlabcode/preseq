@@ -15,6 +15,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <iterator>
+#include <limits>
 #include <memory>
 #include <numeric>
 #include <print>
@@ -147,7 +148,7 @@ sufficiently deep or duplicates removed)""";
   app.add_option("-r,--seed", seed, "random number seed (default: no seed)")
     ->option_text(" ");
   app.add_option("--hist", histogram_outfile, "save coverage histogram (for debugging)")
-    ->group("") // Hidden option
+    ->group("")  // Hidden option
     ->option_text("FILE");
   app.add_flag("-q,--quick", single_estimate, "no samples (no confidence intervals)")
     ->option_text(" ")
