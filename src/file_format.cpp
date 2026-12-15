@@ -13,7 +13,7 @@
 #include <string>
 #include <tuple>
 
-[[nodiscard]] auto
+[[nodiscard]] static auto
 get_file_format_impl(const std::string &filename)
   -> std::tuple<preseq::file_format, std::string> {
   // ADS: this seems like it might not always be 'format' is 'unknown'
