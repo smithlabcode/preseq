@@ -5,7 +5,7 @@
 cmake_minimum_required(VERSION 3.30)
 project(
   preseq
-  VERSION 3.2.0
+  VERSION 4.0.0
   DESCRIPTION
   "predict properties of genomic sequencing libraries"
   HOMEPAGE_URL https://github.com/smithlabcode/preseq
@@ -25,7 +25,7 @@ include(GNUInstallDirs)
 
 configure_file(data/config.h.in config.h)
 
-list(APPEND CMAKE_MODULE_PATH "${CMAKE_SOURCE_DIR}/cmake")
+list(APPEND CMAKE_MODULE_PATH "${PROJECT_SOURCE_DIR}/modules")
 
 add_compile_options(
   -Wall
@@ -47,10 +47,15 @@ if(PRESEQ_TESTS)
   include(cmake/tests.cmake)
 endif()
 
-add_subdirectory(src/libpreseq)
-find_package(Threads REQUIRED)
+if(PACKAGE)
+  include(cmake/packaging.cmake)
+endif()
 
+add_subdirectory(src/libpreseq)
+
+find_package(Threads REQUIRED)
 find_package(ZLIB REQUIRED)
+find_package(LIBDEFLATE REQUIRED)
 find_package(HTSLIB 1.20 REQUIRED)
 
 # header only libs in subdirs
@@ -75,8 +80,13 @@ set(obj_names
 )
 foreach(obj_name ${obj_names})
   add_library(${obj_name} OBJECT src/${obj_name}.cpp)
-  target_include_directories(${obj_name} PUBLIC src)
-  target_link_libraries(${obj_name} PUBLIC libpreseq::libpreseq_static)
+  target_include_directories(${obj_name} PRIVATE
+    src
+    ${HTSLIB_INCLUDE_DIRS}
+  )
+  target_link_libraries(${obj_name} PRIVATE
+    libpreseq::libpreseq_static
+  )
 endforeach()
 
 add_executable(preseq src/preseq.cpp)
@@ -87,9 +97,13 @@ target_link_libraries(preseq PUBLIC
   load_data_for_complexity
   cli_common
   ${app_names}
-  libpreseq::libpreseq_shared
+  libpreseq::libpreseq_static
   json
   CLI11
   HTSLIB::HTSLIB
   ZLIB::ZLIB
+  LIBDEFLATE::LIBDEFLATE
+  Threads::Threads
 )
+
+include(cmake/install.cmake)
