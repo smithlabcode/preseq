@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT; Copyright 2026 Andrew D Smith
+# SPDX-License-Identifier: GPL-3.0; Copyright 2026 Andrew D Smith
 
 message(STATUS "Configuring to package for distribution")
 
@@ -92,7 +92,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   else()
     list(APPEND CPACK_GENERATOR "RPM")
     set(CPACK_RPM_PACKAGE_SUMMARY ${PROJECT_DESCRIPTION})
-    set(CPACK_RPM_PACKAGE_LICENSE "MIT")
+    set(CPACK_RPM_PACKAGE_LICENSE "GPL-3.0")
     set(CPACK_RPM_PACKAGE_NAME ${PROJECT_NAME})
     set(CPACK_RPM_FILE_NAME RPM_DEFAULT)
     set(CPACK_RPM_FILE_NAME ${CPACK_PACKAGE_VERSION})

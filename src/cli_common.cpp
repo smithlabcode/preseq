@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT; Copyright 2026 Andrew D Smith
+// SPDX-License-Identifier: GPL-3.0; Copyright 2026 Andrew D Smith
 
 #include "cli_common.hpp"
 
