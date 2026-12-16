@@ -7,21 +7,21 @@
 #include "file_format.hpp"
 #include "load_data_for_complexity.hpp"
 
-#include <CLI11/CLI11.hpp>
 #include <libpreseq.hpp>
 
 #include <algorithm>
 #include <cstdint>
 #include <cstdlib>
-#include <fstream>
+#include <format>
 #include <iterator>
 #include <limits>
-#include <memory>
 #include <numeric>
 #include <print>
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <tuple>
+#include <utility>
 #include <vector>
 
 static constexpr auto gc_extrap_footer_msg =

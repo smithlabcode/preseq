@@ -28,7 +28,6 @@ general and can be used for applications outside of DNA sequencing.
 int
 main(int argc, char *argv[]) {  // NOLINT(*-c-arrays)
   try {
-
     CLI::App app{"preseq: analyze DNA sequencing library complexity"};
     argv = app.ensure_utf8(argv);
 

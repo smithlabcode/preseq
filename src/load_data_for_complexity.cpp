@@ -76,12 +76,15 @@ genomic_interval::initialize(const std::string &line,
   const auto c_end = std::cend(c);
   bool is_valid = true;
 
+  // ADS: the pointer-arithmetic warnings are a bug in clang-tidy which assumes
+  // iterators into a std::string_view are raw pointers
+
   // NOLINTBEGIN(cppcoreguidelines-pro-bounds-pointer-arithmetic)
 
   // chrom
   auto field_s = std::cbegin(c);
-  auto field_e = std::find_if(field_s + 1, c_end, is_sep);
-  is_valid = is_valid && (field_e != c_end);
+  auto field_e = std::find_if(field_s, c_end, is_sep);
+  is_valid = field_e != c_end;
 
   const auto d = std::distance(field_s, field_e);
   const auto chrom = std::string(field_s, field_s + d);
@@ -99,8 +102,8 @@ genomic_interval::initialize(const std::string &line,
     tid = prev_tid;
 
   // start
-  field_s = std::find_if(field_e + 1, c_end, not_sep);
-  field_e = std::find_if(field_s + 1, c_end, is_sep);
+  field_s = std::find_if(field_e, c_end, not_sep);
+  field_e = std::find_if(field_s, c_end, is_sep);
   is_valid = is_valid && (field_e != c_end);
   {
     const auto [ptr, ec] = std::from_chars(field_s, field_e, start);
@@ -108,30 +111,31 @@ genomic_interval::initialize(const std::string &line,
   }
 
   // stop
-  field_s = std::find_if(field_e + 1, c_end, not_sep);
-  field_e = std::find_if(field_s + 1, c_end, is_sep);
+  field_s = std::find_if(field_e, c_end, not_sep);
+  field_e = std::find_if(field_s, c_end, is_sep);
   {
     const auto [ptr, ec] = std::from_chars(field_s, field_e, stop);
     is_valid = is_valid && (ec == std::errc{});
   }
 
+  // Ok to return after this point if there are no more fields
   if (field_e == c_end)
     return is_valid;
 
   // name (ignored)
-  field_s = std::find_if(field_e + 1, c_end, not_sep);
-  field_e = std::find_if(field_s + 1, c_end, is_sep);
+  field_s = std::find_if(field_e, c_end, not_sep);
+  field_e = std::find_if(field_s, c_end, is_sep);
   if (field_s == c_end || field_e == c_end)
     return is_valid;
 
   // score (ignored)
-  field_s = std::find_if(field_e + 1, c_end, not_sep);
-  field_e = std::find_if(field_s + 1, c_end, is_sep);
+  field_s = std::find_if(field_e, c_end, not_sep);
+  field_e = std::find_if(field_s, c_end, is_sep);
   if (field_s == c_end || field_e == c_end)
     return is_valid;
 
   // strand (no 'field_e' because just one char needed)
-  field_s = std::find_if(field_e + 1, c_end, not_sep);
+  field_s = std::find_if(field_e, c_end, not_sep);
   if (field_s == c_end)
     return is_valid;
   strand = static_cast<int>(static_cast<unsigned char>(*field_s));
@@ -368,8 +372,7 @@ load_coverage_counts(const std::string &infile,
     const auto len = std::size(curr);
     const auto parts = split_genomic_interval(curr, rounder, bin_size);
     const auto last = parts.back();
-    for (auto &&p : parts)
-      pq.push(p);
+    std::ranges::for_each(parts, [&](auto &&p) { pq.push(p); });
 
     const auto can_pop = [&pq, &last, max_dist]() {
       return pq.top().tid != last.tid || pq.top().start + max_dist < last.start;
@@ -571,8 +574,7 @@ load_coverage_counts_bam(const std::string &infile,
 
     auto parts = split_genomic_interval(curr, rounder, bin_size);
     const auto last = parts.back();
-    for (auto &&p : parts)
-      pq.push(p);
+    std::ranges::for_each(parts, [&](auto &&p) { pq.push(p); });
 
     const auto can_pop = [&pq, &last, max_dist]() {
       return pq.top().tid != last.tid || pq.top().start + max_dist < last.start;
