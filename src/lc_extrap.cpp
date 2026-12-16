@@ -124,7 +124,7 @@ sufficiently deep or duplicates removed)""";
   app.add_flag("-v,--verbose", verbose, "print more info");
   // clang-format on
 
-  if (std::ssize(args) < 2) {
+  if (std::ssize(args) == 1) {
     std::println("{}", app.help());
     return EXIT_SUCCESS;
   }
@@ -167,9 +167,10 @@ sufficiently deep or duplicates removed)""";
     throw std::runtime_error(min_required_counts_error_message);
 
   if (max_extrap == 0)
-    max_extrap = n_observations * lc_extrap_defaults::max_fold_extrap;
+    max_extrap =
+      static_cast<double>(n_observations) * lc_extrap_defaults::max_fold_extrap;
   if (step_size_opt->empty())
-    step_size = max_extrap / n_points;
+    step_size = as_frac(max_extrap, n_points);
 
   if (verbose) {
     const double distinct_obs =

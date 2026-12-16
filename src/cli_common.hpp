@@ -58,7 +58,8 @@ public:
     return r;
   }
   auto
-  column_width(const std::size_t val) -> void {
+  column_width(const std::size_t val)  // cppcheck-suppress[duplInheritedMember]
+    -> void {
     column_width_ = val;
     right_column_width_ = total_output_width_ - column_width_;
   }

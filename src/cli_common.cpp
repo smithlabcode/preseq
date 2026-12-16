@@ -26,5 +26,6 @@ setup_app(CLI::App &app,
     app.footer(footer_msg);
   app.formatter(std::make_shared<preseq_formatter>());
   app.get_formatter()->column_width(column_width);
-  app.get_formatter()->long_option_alignment_ratio(alignment_ratio);
+  app.get_formatter()->long_option_alignment_ratio(
+    static_cast<float>(alignment_ratio));
 }

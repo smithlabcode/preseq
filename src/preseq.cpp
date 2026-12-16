@@ -28,10 +28,13 @@ general and can be used for applications outside of DNA sequencing.
 int
 main(int argc, char *argv[]) {  // NOLINT(*-c-arrays)
   try {
-    const std::span args(argv, argc);
 
     CLI::App app{"preseq: analyze DNA sequencing library complexity"};
     argv = app.ensure_utf8(argv);
+
+    // ADS: must do this after 'app.ensure_utf8' which is a strange order
+    const std::span args(argv, argc);
+
     app.usage("Usage: preseq command [OPTIONS]");
     if (argc >= 2)
       app.footer(description);

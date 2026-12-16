@@ -32,15 +32,13 @@
 auto
 bound_pop_main(const std::span<char *> args) -> int {
   static constexpr auto cmd_name = "bound_pop";
+  static constexpr double tolerance = 1e-20;
   const auto normalize =
     [](auto &x) {  // cppcheck-suppress[constParameterReference]
       const auto d = std::reduce(std::cbegin(x), std::cend(x));
       std::ranges::transform(x, std::begin(x),
                              [&](const auto y) { return y / d; });
     };
-
-  const int argc = std::ssize(args);
-  auto argv = std::data(args);
 
   bool verbose{};
   bool quick_mode{};
@@ -50,7 +48,6 @@ bound_pop_main(const std::span<char *> args) -> int {
 
   // NOLINTBEGIN(*-avoid-magic-numbers)
   std::size_t max_num_points = 10;
-  double tolerance = 1e-20;
   std::size_t n_samples = 500;
   double c_level = 0.95;
   constexpr std::size_t max_iter = 100;
@@ -60,14 +57,13 @@ bound_pop_main(const std::span<char *> args) -> int {
   std::uint32_t n_threads{1};
 
   CLI::App app{bound_pop_about_msg};
-  argv = app.ensure_utf8(argv);
   app.failure_message(
     [&](const CLI::App *a, const CLI::Error &b) -> std::string {
       return std::format("preseq command: {}\n", cmd_name) +
              CLI::FailureMessage::simple(a, b);
     });
   app.usage(std::format("Usage: preseq {} [OPTIONS]", cmd_name));
-  if (argc >= 2)
+  if (std::ssize(args) >= 2)
     app.footer(" ");  // DESCRIPTION
 
   // NOLINTBEGIN(cppcoreguidelines-avoid-magic-numbers)
@@ -97,11 +93,11 @@ bound_pop_main(const std::span<char *> args) -> int {
   app.add_flag("-v,--verbose", verbose, "print moments and boostraps with output");
   // clang-format on
 
-  if (argc < 2) {
+  if (std::ssize(args) == 1) {
     std::println("{}", app.help());
     return EXIT_SUCCESS;
   }
-  CLI11_PARSE(app, argc, argv);
+  CLI11_PARSE(app, std::ssize(args), std::data(args));
 
   const auto [input_format, input_descr] = get_file_format(infile);
   if (is_unknown(input_format)) {
@@ -232,5 +228,3 @@ bound_pop_main(const std::span<char *> args) -> int {
   std::println(out, "{}", output.dump(4));
   return EXIT_SUCCESS;
 }
-
-// NOLINTEND(*-narrowing-conversions)

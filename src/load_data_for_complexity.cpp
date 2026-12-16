@@ -76,6 +76,8 @@ genomic_interval::initialize(const std::string &line,
   const auto c_end = std::cend(c);
   bool is_valid = true;
 
+  // NOLINTBEGIN(cppcoreguidelines-pro-bounds-pointer-arithmetic)
+
   // chrom
   auto field_s = std::cbegin(c);
   auto field_e = std::find_if(field_s + 1, c_end, is_sep);
@@ -87,7 +89,7 @@ genomic_interval::initialize(const std::string &line,
     const auto l = lookup.find(chrom);
     if (l != std::cend(lookup))
       throw std::runtime_error("genomic intervals not sorted");
-    const auto curr_tid = std::size(lookup);
+    const auto curr_tid = static_cast<std::int32_t>(std::ssize(lookup));
     lookup[chrom] = curr_tid;
     tid = curr_tid;
     prev_chrom = chrom;
@@ -132,8 +134,10 @@ genomic_interval::initialize(const std::string &line,
   field_s = std::find_if(field_e + 1, c_end, not_sep);
   if (field_s == c_end)
     return is_valid;
-  strand = *field_s;
+  strand = static_cast<int>(static_cast<unsigned char>(*field_s));
   is_valid = is_valid && (strand == '-' || strand == '+');
+
+  // NOLINTEND(cppcoreguidelines-pro-bounds-pointer-arithmetic)
 
   return is_valid;
 }
@@ -188,7 +192,6 @@ load_counts_bed(const std::string &intervals_file)
   if (!in)
     throw std::runtime_error("failed to open file: " + intervals_file);
   std::string line;
-  std::vector<genomic_interval> intervals;
   genomic_interval prev;
   std::string prev_chrom;
   std::int32_t prev_tid{-1};
@@ -220,7 +223,7 @@ load_counts(const std::string &infile)
                                  std::istream_iterator<double>());
   if (vals.empty())
     return std::make_tuple(0, std::vector<double>{});
-  const auto max_val = std::ranges::max(vals);
+  const auto max_val = static_cast<std::uint64_t>(std::ranges::max(vals));
   auto counts_hist = std::vector(max_val + 1, 0.0);
   std::ranges::for_each(vals, [&](const auto v) { ++counts_hist[v]; });
   const auto n_reads = std::accumulate(std::cbegin(vals), std::cend(vals), 0LU);
@@ -257,11 +260,12 @@ load_histogram(const std::string &filename)
       throw std::runtime_error("counts histograms may not "
                                "include an entry for zero");
     prev_read_count = read_count;
-    n_reads += static_cast<std::uint64_t>(read_count * frequency);
+    n_reads += read_count * static_cast<std::uint64_t>(frequency);
   }
   return std::make_tuple(n_reads, std::move(counts_hist));
 }
 
+namespace {
 struct position_rounder {
   std::mt19937 gen;
   std::uniform_real_distribution<double> d{0.0, 1.0};
@@ -274,14 +278,16 @@ struct position_rounder {
           : (std::random_device())()),
     bin_size{bin_size} {}
   [[nodiscard]] auto
-  operator()(const auto position) -> double {
+  operator()(const auto position) -> hts_pos_t {
     const auto frac = d(gen);
     const auto pos_bin = as_frac(position, bin_size);
-    const auto left = std::floor(pos_bin);
-    const auto right = std::ceil(pos_bin);
-    return (frac < (pos_bin - left) ? left : right) * bin_size;
+    const auto left = static_cast<hts_pos_t>(std::floor(pos_bin));
+    const auto right = static_cast<hts_pos_t>(std::ceil(pos_bin));
+    return (frac < (pos_bin - left) ? left : right) *
+           static_cast<hts_pos_t>(bin_size);
   }
 };
+}  // namespace
 
 // split a mapped read into multiple genomic intervals based on the number of
 // base pairs in each and probabilistically include the ending segments
@@ -363,7 +369,7 @@ load_coverage_counts(const std::string &infile,
     const auto parts = split_genomic_interval(curr, rounder, bin_size);
     const auto last = parts.back();
     for (auto &&p : parts)
-      pq.push(std::move(p));
+      pq.push(p);
 
     const auto can_pop = [&pq, &last, max_dist]() {
       return pq.top().tid != last.tid || pq.top().start + max_dist < last.start;
@@ -418,10 +424,11 @@ load_counts_bam(const std::string &infile,
     return std::make_error_code(std::errc(e));
   };
 
-  const hts_tpool_u tp(hts_tpool_init(n_threads), &hts_tpool_destroy);
+  const hts_tpool_u tp(hts_tpool_init(static_cast<std::int32_t>(n_threads)),
+                       &hts_tpool_destroy);
   if (!tp)
     throw std::runtime_error("failed to create threads");
-  htsThreadPool tpool{tp.get(), 0};
+  htsThreadPool tpool{.pool = tp.get(), .qsize = 0};
   const samFile_u in(hts_open(std::data(infile), "r"), &hts_close);
   if (!in)
     throw std::system_error(get_err(errno), "failed to open file: " + infile);
@@ -465,6 +472,8 @@ load_counts_bam(const std::string &infile,
     update_counts_hist_bam(curr, prev, counts_hist, current_count);
     prev = curr;
   }
+  if (r < -1)
+    throw std::runtime_error("error reading file: " + infile);
 
   // account for the last read
   if (std::size(counts_hist) < current_count + 1)
@@ -498,10 +507,11 @@ load_coverage_counts_bam(const std::string &infile,
     return std::make_error_code(std::errc(e));
   };
 
-  const hts_tpool_u tp(hts_tpool_init(n_threads), &hts_tpool_destroy);
+  const hts_tpool_u tp(hts_tpool_init(static_cast<std::int32_t>(n_threads)),
+                       &hts_tpool_destroy);
   if (!tp)
     throw std::runtime_error("failed to create threads");
-  htsThreadPool tpool{tp.get(), 0};
+  htsThreadPool tpool{.pool = tp.get(), .qsize = 0};
   const samFile_u in(hts_open(std::data(infile), "r"), &hts_close);
   if (!in)
     throw std::system_error(get_err(errno), "failed to open file: " + infile);
@@ -559,10 +569,10 @@ load_coverage_counts_bam(const std::string &infile,
       throw std::runtime_error(
         std::format(bad_width_message, bam_get_qname(aln.get()), width(curr)));
 
-    const auto parts = split_genomic_interval(curr, rounder, bin_size);
+    auto parts = split_genomic_interval(curr, rounder, bin_size);
     const auto last = parts.back();
     for (auto &&p : parts)
-      pq.push(std::move(p));
+      pq.push(p);
 
     const auto can_pop = [&pq, &last, max_dist]() {
       return pq.top().tid != last.tid || pq.top().start + max_dist < last.start;
@@ -580,6 +590,8 @@ load_coverage_counts_bam(const std::string &infile,
 
     prev = curr;
   }
+  if (r < -1)
+    throw std::runtime_error("error reading file: " + infile);
 
   while (!pq.empty()) {
     const auto curr_part = pq.top();

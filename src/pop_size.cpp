@@ -9,16 +9,14 @@
 
 #include <libpreseq.hpp>
 
-#include <CLI11/CLI11.hpp>
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
-#include <exception>
+#include <format>
 #include <fstream>
-#include <iostream>
 #include <iterator>
 #include <limits>
 #include <memory>
@@ -28,17 +26,18 @@
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <tuple>
 #include <vector>
 
 namespace pop_size_defaults {
 static constexpr auto c_level = 0.95;
-static constexpr auto max_extrap = 10'000'000'000LU;
+// static constexpr auto max_extrap = 10'000'000'000LU;
 static constexpr auto max_terms = 20;
 static constexpr auto max_terms_max = 100;
 static constexpr auto n_samples = 1000;
 static constexpr auto n_samples_max = 10'000;
 static constexpr auto step_size = 1'000'000UL;
-static constexpr auto max_step_size = 100'000'000UL;
+// static constexpr auto max_step_size = 100'000'000UL;
 static constexpr auto fold_extrap = 10'000.0;
 static constexpr auto fold_extrap_max = 100'000.0;
 }  // namespace pop_size_defaults
@@ -100,9 +99,13 @@ sufficiently deep or duplicates removed)""";
     ->option_text("FLOAT")
     ->check(CLI::Range(epsilon, pop_size_defaults::fold_extrap_max));
   app.add_option("-s,--step", step_size, "extrapolation step size");
-  app.add_option("-n,--samples", n_samples, "number of samples");
+  app.add_option("-n,--samples", n_samples, "number of samples")
+    ->option_text(std::format("[{}]", pop_size_defaults::n_samples))
+    ->check(CLI::Range(1, pop_size_defaults::n_samples_max));
   app.add_option("-c,--cval", c_level, "level for confidence intervals");
-  app.add_option("-x,--terms", max_terms, "maximum terms in estimator");
+  app.add_option("-x,--terms", max_terms, "maximum terms in estimator")
+    ->option_text(std::format("[{}]", pop_size_defaults::max_terms))
+    ->check(CLI::Range(1, pop_size_defaults::max_terms_max));
   app.add_option("-r,--seed", seed, "seed for random number generator");
   app.add_option("--threads", n_threads,
                  std::format("threads for parsing BAM (this machine supports: {})",
@@ -196,7 +199,8 @@ sufficiently deep or duplicates removed)""";
         "single estimate failed, run full mode for estimates");
 
     const auto output_data = nlohmann::json({
-      {"total_observations", std::size(estimates) * step_size},
+      {"total_observations",
+       std::size(estimates) * static_cast<std::uint64_t>(step_size)},
       {"population_size", estimates.back()},
     });
 
@@ -238,7 +242,8 @@ sufficiently deep or duplicates removed)""";
     const auto low_label = std::format("lower_{}ci", c_level_int);
     const auto high_label = std::format("upper_{}ci", c_level_int);
     const auto output_data = nlohmann::json({
-      {"total_observations", std::size(medians) * step_size},
+      {"total_observations",
+       std::size(medians) * static_cast<std::uint64_t>(step_size)},
       {"population_size", trunc(medians.back(), 2)},
       {low_label, trunc(low_ci.back(), 2)},
       {high_label, trunc(high_ci.back(), 2)},

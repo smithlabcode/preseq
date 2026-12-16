@@ -49,8 +49,8 @@ static constexpr auto max_terms_max = 100;
 static constexpr auto n_samples = 100;
 static constexpr auto n_samples_max = 10'000;
 static constexpr auto n_points = 1'000LU;
-static constexpr auto step_size = 1'000'000UL;
-static constexpr auto max_step_size = 100'000'000UL;
+// static constexpr auto step_size = 1'000'000UL;
+// static constexpr auto max_step_size = 100'000'000UL;
 static constexpr auto max_fold_extrap = 100.0;
 static constexpr auto bin_size = 10;
 static constexpr auto max_length = 10'000;
@@ -190,9 +190,11 @@ sufficiently deep or duplicates removed)""";
 
   const auto total_bins = get_counts_from_hist(coverage_hist);
   if (max_extrap == 0)
-    max_extrap = total_bins * gc_extrap_defaults::max_fold_extrap;
+    max_extrap =
+      static_cast<std::uint64_t>(total_bins) *
+      static_cast<std::uint64_t>(gc_extrap_defaults::max_fold_extrap);
   if (step_size_opt->empty())
-    base_step_size = max_extrap / n_points;
+    base_step_size = as_frac(max_extrap, n_points);
 
   const auto distinct_bins =
     std::reduce(std::cbegin(coverage_hist), std::cend(coverage_hist));
@@ -208,7 +210,7 @@ sufficiently deep or duplicates removed)""";
 
   const auto bin_step_size = as_frac(base_step_size, bin_size);
   if (verbose) {
-    const double avg_bins_per_read = total_bins / n_reads;
+    const auto avg_bins_per_read = as_frac(total_bins, n_reads);
     std::println("estimation parameters");
     std::println("  bin size:            {}\n"
                  "  bin step size:       {:.1f}\n"

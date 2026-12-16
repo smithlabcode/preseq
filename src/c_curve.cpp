@@ -28,9 +28,6 @@ c_curve_main(const std::span<char *> args) -> int {
   static constexpr auto cmd_name = "c_curve";
   static constexpr auto n_points_default = 100;
 
-  const int argc = std::ssize(args);
-  auto argv = std::data(args);
-
   double step_size{};
   std::string outfile;
   std::string infile;
@@ -40,14 +37,13 @@ c_curve_main(const std::span<char *> args) -> int {
   std::uint32_t n_points{n_points_default};
 
   CLI::App app{c_curve_about_msg};
-  argv = app.ensure_utf8(argv);
   app.failure_message(
     [&](const CLI::App *a, const CLI::Error &b) -> std::string {
       return std::format("preseq command: {}\n", cmd_name) +
              CLI::FailureMessage::simple(a, b);
     });
   app.usage(std::format("Usage: preseq {} [OPTIONS]", cmd_name));
-  if (argc >= 2)
+  if (std::ssize(args) >= 2)
     app.footer(" ");  // DESCRIPTION
 
   // NOLINTBEGIN(cppcoreguidelines-avoid-magic-numbers)
@@ -75,11 +71,11 @@ c_curve_main(const std::span<char *> args) -> int {
   app.add_flag("-v,--verbose", verbose, "print more info about the data");
   // clang-format on
 
-  if (argc == 1) {
+  if (std::ssize(args) == 1) {
     std::println("{}", app.help());
     return EXIT_SUCCESS;
   }
-  CLI11_PARSE(app, argc, argv);
+  CLI11_PARSE(app, std::ssize(args), std::data(args));
 
   const auto [input_format, input_descr] = get_file_format(infile);
   if (is_unknown(input_format)) {
