@@ -26,6 +26,7 @@
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <tuple>
 #include <vector>
 
@@ -117,6 +118,10 @@ bound_pop_main(const std::span<char *> args) -> int {
   app.add_option("-c,--cval", c_level, "level for confidence intervals")
     ->ignore_underscore();
   app.add_option("-r,--seed", seed, "seed for random number generator");
+  app.add_option("-t,--threads", n_threads,
+                 std::format("threads for reading BAM (this machine supports: {})",
+                             std::thread::hardware_concurrency()))
+    ->option_text(std::format("[{}]", n_threads));
   app.add_flag("-q,--quick", quick_mode, "no samples when making estimates");
   app.add_flag("-v,--verbose", verbose, "print moments and boostraps with output");
   // clang-format on
