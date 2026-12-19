@@ -106,8 +106,8 @@ sufficiently deep or duplicates removed)""";
     ->option_text(std::format("[{}]", pop_size_defaults::max_terms))
     ->check(CLI::Range(1, pop_size_defaults::max_terms_max));
   app.add_option("-r,--seed", seed, "seed for random number generator");
-  app.add_option("--threads", n_threads,
-                 std::format("threads for parsing BAM (this machine supports: {})",
+  app.add_option("-t,--threads", n_threads,
+                 std::format("threads for reading BAM (this machine supports: {})",
                              std::thread::hardware_concurrency()))
     ->option_text(std::format("[{}]", n_threads));
   app.add_flag("-q,--quick", single_estimate, "do not estimate confidence intervals");
