@@ -19,6 +19,7 @@
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -39,8 +40,8 @@ static constexpr auto max_terms_max = 100;
 static constexpr auto n_samples = 100;
 static constexpr auto n_samples_max = 10'000;
 static constexpr auto n_points = 1'000LU;
-static constexpr auto step_size = 1'000'000UL;
-static constexpr auto max_step_size = 100'000'000UL;
+static constexpr auto step_size = 1'000'000LU;
+static constexpr auto max_step_size = 100'000'000LU;
 static constexpr auto max_fold_extrap = 100.0;
 }  // namespace lc_extrap_defaults
 
@@ -59,6 +60,7 @@ sufficiently deep or duplicates removed)""";
 
   std::string outfile;
   std::string infile;
+  std::string histogram_outfile;
 
   std::uint64_t max_terms{lc_extrap_defaults::max_terms};
   double max_extrap{lc_extrap_defaults::max_extrap};
@@ -72,7 +74,7 @@ sufficiently deep or duplicates removed)""";
   bool single_estimate{};
   bool allow_defects{};
 
-  [[maybe_unused]] constexpr std::uint32_t n_threads{1};
+  std::uint32_t n_threads{1};
 
   CLI::App app;
   setup_app(app, lc_extrap_about_msg, cmd_name,
@@ -117,6 +119,13 @@ sufficiently deep or duplicates removed)""";
     ->check(CLI::Range(1, lc_extrap_defaults::max_terms_max));
   app.add_option("-r,--seed", seed, "random number seed (default: no seed)")
     ->option_text(" ");
+  app.add_option("-t,--threads", n_threads,
+                 std::format("threads for reading BAM (this machine supports: {})",
+                             std::thread::hardware_concurrency()))
+    ->option_text(std::format("[{}]", n_threads));
+  app.add_option("--hist", histogram_outfile, "save coverage histogram (for debugging)")
+    ->group("")  // Hidden option
+    ->option_text("FILE");
   app.add_flag("-q,--quick", single_estimate, "no samples (no confidence intervals)")
     ->option_text(" ")
     ->excludes(c_level_opt);
@@ -189,6 +198,8 @@ sufficiently deep or duplicates removed)""";
                  distinct_counts,              //
                  std::size(counts_hist) - 1);  // max_observed_count
   }
+  if (!histogram_outfile.empty())
+    report_histogram(histogram_outfile, counts_hist);
 
   static constexpr auto max_iter_per_boot = 10;
   const auto max_iter = max_iter_per_boot * n_samples;
