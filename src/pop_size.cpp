@@ -189,11 +189,23 @@ sufficiently deep or duplicates removed)""";
   if (max_terms < min_required_counts)
     throw std::runtime_error(min_required_counts_error_message);
 
+  static constexpr auto max_iter_per_sample = 10;
+  const auto max_iter = max_iter_per_sample * n_samples;
+  const auto cfa = preseq::cfa_t{
+    .max_terms = max_terms,
+    .diagonal = diagonal,
+    .allow_defects = allow_defects,
+    .rng_seed = seed,
+    .target_samples = n_samples,
+    .max_iterations = max_iter,
+    .step_size = step_size,
+    .max_extrap = max_extrap,
+  };
+
   if (single_estimate) {
     if (verbose)
       std::println("estimating yield curve...");
-    const auto estimates = preseq::extrapolate_once(
-      counts_hist, max_terms, diagonal, allow_defects, step_size, max_extrap);
+    const auto estimates = preseq::extrapolate_once(cfa, counts_hist);
     if (estimates.empty())
       throw std::runtime_error(
         "single estimate failed, run full mode for estimates");
@@ -211,24 +223,12 @@ sufficiently deep or duplicates removed)""";
     std::println(out, "{}", output_data.dump(4));
   }
   else {
-    static constexpr auto max_iter_per_sample = 10;
-    const auto max_iter = max_iter_per_sample * n_samples;
-    const auto cfa = preseq::cfa_t{
-      .max_terms = max_terms,
-      .diagonal = diagonal,
-      .allow_defects = allow_defects,
-      .rng_seed = seed,
-      .target_samples = n_samples,
-      .max_iterations = max_iter,
-      .step_size = step_size,
-      .max_extrap = max_extrap,
-    };
     if (verbose) {
       std::println("continued fraction approximation parameters:\n{}\n", cfa);
       std::println("estimating confidence intervals...");
     }
-    auto samples = preseq::extrapolate_samples(cfa, counts_hist);
-    auto [medians, low_ci, high_ci] = median_and_ci_md(samples, c_level);
+    const auto [medians, low_ci, high_ci] =
+      preseq::extrapolate_medians_with_ci(cfa, counts_hist);
     const std::uint64_t n_ests = std::size(medians) - 1;
     if (n_ests < 2)
       throw std::runtime_error("problem with number of estimates in pop_size");
