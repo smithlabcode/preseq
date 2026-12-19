@@ -3,7 +3,6 @@
 #include "pop_size.hpp"
 
 #include "cli_common.hpp"
-#include "common.hpp"
 #include "file_format.hpp"
 #include "load_data_for_complexity.hpp"
 

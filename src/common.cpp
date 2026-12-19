@@ -2,15 +2,9 @@
 
 #include "common.hpp"
 
-#include <algorithm>
-#include <cassert>
 #include <cmath>
-#include <cstddef>
 #include <cstdint>
 #include <string>
-#include <tuple>
-#include <utility>
-#include <vector>
 
 void
 write_complexity_curve(const std::string &outfile,

@@ -6,9 +6,12 @@
 #include "file_format.hpp"
 #include "load_data_for_complexity.hpp"
 
+#include <libpreseq.hpp>
+
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <cassert>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -17,7 +20,6 @@
 #include <functional>
 #include <iostream>
 #include <iterator>
-#include <libpreseq.hpp>
 #include <limits>
 #include <memory>
 #include <numeric>
