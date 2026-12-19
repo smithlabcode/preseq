@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: GPL-3.0
 
 prog=./preseq
-infile=data/SRR1003759_5M_subset.mr
-outdir=c_curve_mr_out
+infile=data/SRR1003759_5M_subset.bed
+outdir=c_curve_bed_out
 if [[ -e "${infile}" ]]; then
     mkdir -p ${outdir}
     ${prog} c_curve --step 1000 -o ${outdir}/out.txt ${infile}
