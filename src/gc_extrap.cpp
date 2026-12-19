@@ -231,12 +231,24 @@ sufficiently deep or duplicates removed)""";
     );
   }
 
+  static constexpr auto max_iter_per_boot = 100;
+  const auto max_iter = max_iter_per_boot * n_samples;
+  const auto cfa = preseq::cfa_t{
+    .max_terms = max_terms,
+    .diagonal = diagonal,
+    .allow_defects = allow_defects,
+    .rng_seed = seed,
+    .target_samples = n_samples,
+    .max_iterations = max_iter,
+    .step_size = bin_step_size,
+    .max_extrap = as_frac(max_extrap, bin_size),
+  };
+
   if (single_estimate) {
     if (verbose)
       std::println("estimating coverage yield curve...");
-    const auto coverage_estimates = preseq::extrapolate_once(
-      coverage_hist, max_terms, diagonal, allow_defects, bin_step_size,
-      as_frac(max_extrap, bin_size));
+    const auto coverage_estimates =
+      preseq::extrapolate_once(cfa, coverage_hist);
     if (coverage_estimates.empty()) {
       std::println("Single estimate failed. Run in full mode for estimates");
       return EXIT_FAILURE;
@@ -250,24 +262,12 @@ sufficiently deep or duplicates removed)""";
     write_complexity_curve(outfile, header, points, coverage_estimates);
   }
   else {  // not single estimate
-    static constexpr auto max_iter_per_boot = 100;
-    const auto max_iter = max_iter_per_boot * n_samples;
-    const auto cfa = preseq::cfa_t{
-      .max_terms = max_terms,
-      .diagonal = diagonal,
-      .allow_defects = allow_defects,
-      .rng_seed = seed,
-      .target_samples = n_samples,
-      .max_iterations = max_iter,
-      .step_size = bin_step_size,
-      .max_extrap = as_frac(max_extrap, bin_size),
-    };
     if (verbose)
       std::println("continued fraction approximation parameters:\n{}\n"
                    "estimating confidence intervals...",
                    cfa);
-    auto samples = preseq::extrapolate_samples(cfa, coverage_hist);
-    auto [medians, low_ci, high_ci] = median_and_ci_md(samples, c_level);
+    auto [medians, low_ci, high_ci] =
+      preseq::extrapolate_medians_with_ci(cfa, coverage_hist);
     mult_all(bin_size, medians, low_ci, high_ci);
     auto points = get_points(std::ssize(medians), base_step_size);
     points.insert(std::cbegin(points), 0.0);
