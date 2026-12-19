@@ -19,6 +19,7 @@
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -31,6 +32,8 @@ c_curve_main(const std::span<char *> args) -> int {
   double step_size{};
   std::string outfile;
   std::string infile;
+  std::string histogram_outfile;
+
   bool verbose{};
 
   std::uint32_t n_threads{1};
@@ -68,6 +71,13 @@ c_curve_main(const std::span<char *> args) -> int {
                  "Number of interpolation points. Excludes step size.")
     ->option_text("INT")
     ->excludes(step_size_opt);
+  app.add_option("-t,--threads", n_threads,
+                 std::format("threads for reading BAM (this machine supports: {})",
+                             std::thread::hardware_concurrency()))
+    ->option_text(std::format("[{}]", n_threads));
+  app.add_option("--hist", histogram_outfile, "save coverage histogram (for debugging)")
+    ->group("")  // Hidden option
+    ->option_text("FILE");
   app.add_flag("-v,--verbose", verbose, "print more info about the data");
   // clang-format on
 
@@ -104,31 +114,30 @@ c_curve_main(const std::span<char *> args) -> int {
     }
   }();
 
-  const auto max_observed_count = std::size(counts_hist) - 1;
-  const auto n_distinct =
-    std::reduce(std::cbegin(counts_hist), std::cend(counts_hist));
   const auto n_total = get_counts_from_hist(counts_hist);
-  const auto gt0 = [](const auto c) { return c > 0.0; };
-  const auto distinct_counts = std::ranges::count_if(counts_hist, gt0);
   if (step_size > 0)
     n_points = static_cast<std::uint32_t>(as_frac(n_total, step_size));
 
-  if (verbose)
-    std::print("TOTAL READS     = {}\n"
-               "COUNTS_SUM      = {}\n"
-               "DISTINCT READS  = {}\n"
-               "DISTINCT COUNTS = {}\n"
-               "MAX COUNT       = {}\n"
-               "COUNTS OF 1     = {}\n"
-               "N POINTS        = {}\n",
-               n_reads,             //
-               n_total,             //
-               n_distinct,          //
-               distinct_counts,     //
-               max_observed_count,  //
-               counts_hist[1],      //
-               n_points             //
-    );
+  if (verbose) {
+    const auto gt0 = [](const auto c) { return c > 0.0; };
+    const auto distinct_counts = std::ranges::count_if(counts_hist, gt0);
+    const auto max_observed_count = std::size(counts_hist) - 1;
+    const double distinct_obs =
+      std::reduce(std::cbegin(counts_hist), std::cend(counts_hist));
+    std::println("data characteristics");
+    std::println("  total reads:     {}\n"
+                 "  distinct reads:  {}\n"
+                 "  reads seen once: {}\n"
+                 "  distinct counts: {}\n"
+                 "  max count:       {}\n",
+                 n_reads,              //
+                 distinct_obs,         //
+                 counts_hist[1],       //
+                 distinct_counts,      //
+                 max_observed_count);  //
+  }
+  if (!histogram_outfile.empty())
+    report_histogram(histogram_outfile, counts_hist);
 
   if (n_points < 2) {
     std::println("too few interpolation points; change step size");
