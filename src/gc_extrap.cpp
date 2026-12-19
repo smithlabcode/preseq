@@ -20,6 +20,7 @@
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -85,10 +86,11 @@ sufficiently deep or duplicates removed)""";
   std::uint32_t seed{std::numeric_limits<std::uint32_t>::max()};
 
   bool allow_defects{};
-  bool verbose{};
+  bool use_strand{};
   bool single_estimate{};
+  bool verbose{};
 
-  [[maybe_unused]] constexpr std::uint32_t n_threads{1};
+  std::uint32_t n_threads{1};
 
   CLI::App app;
   setup_app(app, gc_extrap_about_msg, cmd_name,
@@ -147,12 +149,19 @@ sufficiently deep or duplicates removed)""";
     ->check(CLI::Range(1, gc_extrap_defaults::max_terms_max));
   app.add_option("-r,--seed", seed, "random number seed (default: no seed)")
     ->option_text(" ");
+  app.add_option("-t,--threads", n_threads,
+                 std::format("threads for reading BAM (this machine supports: {})",
+                             std::thread::hardware_concurrency()))
+    ->option_text(std::format("[{}]", n_threads));
   app.add_option("--hist", histogram_outfile, "save coverage histogram (for debugging)")
     ->group("")  // Hidden option
     ->option_text("FILE");
   app.add_flag("-q,--quick", single_estimate, "no samples (no confidence intervals)")
     ->option_text(" ")
     ->excludes(c_level_opt);
+  app.add_flag("--strand", use_strand, "use strand info if available (note: can 2x estimates)")
+    ->group("")  // Hidden option
+    ->option_text(" ");
   app.add_flag("-d,--defects", allow_defects, "allow defects in estimators");
   app.add_flag("-v,--verbose", verbose, "print more info");
   // clang-format on
@@ -176,8 +185,9 @@ sufficiently deep or duplicates removed)""";
 
   const auto [n_reads, total_bases, coverage_hist] =
     is_mapped_reads(input_format)
-      ? load_coverage_counts_bam(infile, n_threads, seed, bin_size, max_length)
-      : load_coverage_counts(infile, seed, bin_size, max_length);
+      ? load_coverage_counts_bam(infile, n_threads, seed, bin_size, max_length,
+                                 use_strand)
+      : load_coverage_counts(infile, seed, bin_size, max_length, use_strand);
 
   // check to make sure library is not overly saturated
   const double two_fold_extrap = preseq::good_toulmin_2x(coverage_hist);
@@ -211,7 +221,9 @@ sufficiently deep or duplicates removed)""";
   const auto bin_step_size = as_frac(base_step_size, bin_size);
   if (verbose) {
     const auto avg_bins_per_read = as_frac(total_bins, n_reads);
+    const auto max_observed_count = std::size(coverage_hist) - 1;
     std::println("estimation parameters");
+    // clang-format off
     std::println("  bin size:            {}\n"
                  "  bin step size:       {:.1f}\n"
                  "  base step size:      {}\n"
@@ -219,16 +231,17 @@ sufficiently deep or duplicates removed)""";
                  "  bins per read:       {:.3f}\n"
                  "  distinct bins:       {}\n"
                  "  max bin coverage:    {}\n"
-                 "  bins covered 1 time: {}\n",  //
-                 bin_size,                       //
-                 bin_step_size,                  //
-                 base_step_size,                 //
-                 total_bins,                     //
-                 avg_bins_per_read,              //
-                 distinct_bins,                  //
-                 std::size(coverage_hist) - 1,   //  max_observed_count
-                 coverage_hist[1]                //
+                 "  bins covered 1 time: {}\n",
+                 bin_size,
+                 bin_step_size,
+                 base_step_size,
+                 total_bins,
+                 avg_bins_per_read,
+                 distinct_bins,
+                 max_observed_count,
+                 coverage_hist[1]
     );
+    // clang-format on
   }
 
   static constexpr auto max_iter_per_boot = 100;
