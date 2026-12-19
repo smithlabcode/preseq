@@ -189,7 +189,7 @@ load_counts_bed(const std::string &intervals_file)
   -> std::tuple<std::uint64_t, std::vector<double>> {
   std::vector<double> counts_hist;
   std::uint64_t n_reads{};
-  std::uint64_t current_count{};
+  std::uint64_t current_count{1};  // ADS: start at 1 for first read seen
 
   std::unordered_map<std::string, int> lookup;
   std::ifstream in(intervals_file);
@@ -343,8 +343,7 @@ load_coverage_counts(const std::string &infile,
   genomic_interval prev;
   std::string prev_chrom;
   std::int32_t prev_tid{-1};
-
-  std::uint64_t current_count = 1;  // start with count of 1 for first read seen
+  std::uint64_t current_count{1};  // ADS: start at 1 for first read seen
 
   // max dist helps identify when read parts will be sorted and can be
   // processed; this is not the same as the full reads being sorted
@@ -449,9 +448,8 @@ load_counts_bam(const std::string &infile,
   const auto n_targets = h.get()->n_targets;
   std::vector<bool> chroms_seen(n_targets, false);
 
-  // start with count of 1 for first read seen
   std::uint64_t n_reads{};
-  std::uint64_t current_count{1};
+  std::uint64_t current_count{1};  // ADS: start at 1 for first read seen
 
   std::vector<double> counts_hist;
 
@@ -535,7 +533,7 @@ load_coverage_counts_bam(const std::string &infile,
   genomic_interval_pq pq;
   genomic_interval prev_part;
   genomic_interval prev;
-  std::uint64_t current_count = 1;  // start with count of 1 for first read seen
+  std::uint64_t current_count{1};  // ADS: start at 1 for first read seen
 
   // max dist helps identify when read parts will be sorted and can be
   // processed; this is not the same as the full reads being sorted
