@@ -33,15 +33,6 @@ positive_integer(const double x) -> bool {
   return std::nearbyint(x) == x;
 }
 
-[[nodiscard]] auto
-median_and_ci(const std::span<const double> values, const double ci_level)
-  -> std::tuple<double, double, double>;
-
-[[nodiscard]] auto
-median_and_ci_md(const std::span<const std::vector<double>> values,
-                 const double ci_level)
-  -> std::tuple<std::vector<double>, std::vector<double>, std::vector<double>>;
-
 void
 write_complexity_curve(const std::string &outfile,
                        const std::span<const std::string> header,
