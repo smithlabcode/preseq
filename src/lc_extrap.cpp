@@ -213,7 +213,7 @@ sufficiently deep or duplicates removed)""";
     points.insert(std::cbegin(points), 0.0);
     estimates.insert(std::cbegin(estimates), 0.0);
     const auto header = std::vector({
-      "TOTAL_READS"s,
+      "TOTAL_OBSERVATIONS"s,
       "EXPECTED_DISTINCT"s,
     });
     write_complexity_curve(outfile, header, points, estimates);
@@ -231,8 +231,8 @@ sufficiently deep or duplicates removed)""";
     low_ci.insert(std::cbegin(low_ci), 0.0);
     high_ci.insert(std::cbegin(high_ci), 0.0);
     const auto header = std::vector{{
-      "TOTAL_BASES"s,
-      "EXPECTED_COVERED_BASES"s,
+      "TOTAL_OBSERVATIONS"s,
+      "EXPECTED_DISTINCT"s,
       std::format("LOWER_{}CI", 100.0 * c_level),
       std::format("UPPER_{}CI", 100.0 * c_level),
     }};
