@@ -28,6 +28,33 @@
 #include <tuple>
 #include <vector>
 
+[[nodiscard]] static auto
+median_from_sorted(const std::span<const double> data) -> double {
+  static constexpr auto two = 2.0;
+  assert(std::ranges::is_sorted(data));
+  const std::uint64_t n = std::size(data);
+  if (n == 0 || data.empty())
+    return 0.0;
+  const auto lhs = (n - 1) / 2;
+  const auto rhs = n / 2;
+  return lhs == rhs ? data[lhs] : (data[lhs] + data[rhs]) / two;
+}
+
+[[nodiscard]] static auto
+quantile_from_sorted(const std::span<const double> data, const double f)
+  -> double {
+  assert(std::ranges::is_sorted(data));
+  const std::uint64_t n = std::size(data);
+  const auto index = f * static_cast<double>(n - 1);
+  const std::uint64_t lhs = std::floor(index);
+  const auto delta = index - static_cast<double>(lhs);
+  if (n == 0 || data.empty())
+    return 0.0;
+  return static_cast<std::uint64_t>(lhs + 1) == n
+           ? data[lhs]
+           : (1 - delta) * data[lhs] + delta * data[lhs + 1];
+}
+
 // bounding n_0
 auto
 bound_pop_main(const std::span<char *> args) -> int {
@@ -47,10 +74,10 @@ bound_pop_main(const std::span<char *> args) -> int {
   std::string outfile;
 
   // NOLINTBEGIN(*-avoid-magic-numbers)
-  std::size_t max_num_points = 10;
-  std::size_t n_samples = 500;
-  double c_level = 0.95;
-  constexpr std::size_t max_iter = 100;
+  std::uint64_t max_num_points = 10;
+  std::uint64_t n_samples = 500;
+  double c_level = 0.90;
+  constexpr std::uint64_t max_iter = 100;
   std::uint32_t seed{std::numeric_limits<std::uint32_t>::max()};
   // NOLINTEND(*-avoid-magic-numbers)
 
@@ -173,8 +200,8 @@ bound_pop_main(const std::span<char *> args) -> int {
       // initialize moments, 0-th moment is 1
       std::vector<double> bootstrap_moments(1, 1.0);
       // moments[r] = (r + 1)! n_{r+1} / n_1
-      for (std::size_t j = 0; j < 2 * max_num_points; ++j)
-        bootstrap_moments.push_back(std::exp(lnfact(j + 3) +
+      for (std::uint64_t j = 0; j < 2 * max_num_points; ++j)
+        bootstrap_moments.push_back(std::exp(preseq::lnfact(j + 3) +
                                              std::log(sample_hist[j + 2]) -
                                              std::log(sample_hist[1])));
       auto [n_points, pd_mom_seq] =
@@ -203,12 +230,14 @@ bound_pop_main(const std::span<char *> args) -> int {
         }));
       quad_estimates.push_back(estimated_unobs);
     }
-    const auto [median, lower_ci, upper_ci] =
-      median_and_ci(quad_estimates, c_level);
+
+    std::ranges::sort(quad_estimates);
+    const auto alpha = 1.0 - c_level;
+
     output = {
-      {"median_estimated_unobs", median},
-      {"lower_ci", lower_ci},
-      {"upper_ci", upper_ci},
+      {"median_estimated_unobs", median_from_sorted(quad_estimates)},
+      {"lower_ci", quantile_from_sorted(quad_estimates, alpha / 2)},
+      {"upper_ci", quantile_from_sorted(quad_estimates, 1.0 - alpha / 2)},
     };
   }
 
