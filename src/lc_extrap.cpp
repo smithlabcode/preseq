@@ -190,11 +190,23 @@ sufficiently deep or duplicates removed)""";
                  std::size(counts_hist) - 1);  // max_observed_count
   }
 
+  static constexpr auto max_iter_per_boot = 10;
+  const auto max_iter = max_iter_per_boot * n_samples;
+  const auto cfa = preseq::cfa_t{
+    .max_terms = max_terms,
+    .diagonal = diagonal,
+    .allow_defects = allow_defects,
+    .rng_seed = seed,
+    .target_samples = n_samples,
+    .max_iterations = max_iter,
+    .step_size = step_size,
+    .max_extrap = max_extrap,
+  };
+
   if (single_estimate) {
     if (verbose)
       std::println("estimating yield curve...");
-    auto estimates = preseq::extrapolate_once(
-      counts_hist, max_terms, diagonal, allow_defects, step_size, max_extrap);
+    auto estimates = preseq::extrapolate_once(cfa, counts_hist);
     if (estimates.empty())
       throw std::runtime_error("single estimate failed; run in full mode");
     auto points = get_points(std::ssize(estimates), step_size);
@@ -207,24 +219,12 @@ sufficiently deep or duplicates removed)""";
     write_complexity_curve(outfile, header, points, estimates);
   }
   else {
-    static constexpr auto max_iter_per_boot = 10;
-    const auto max_iter = max_iter_per_boot * n_samples;
-    const auto cfa = preseq::cfa_t{
-      .max_terms = max_terms,
-      .diagonal = diagonal,
-      .allow_defects = allow_defects,
-      .rng_seed = seed,
-      .target_samples = n_samples,
-      .max_iterations = max_iter,
-      .step_size = step_size,
-      .max_extrap = max_extrap,
-    };
     if (verbose) {
       std::println("continued fraction approximation parameters:\n{}\n", cfa);
       std::println("estimating confidence intervals...");
     }
-    auto samples = preseq::extrapolate_samples(cfa, counts_hist);
-    auto [medians, low_ci, high_ci] = median_and_ci_md(samples, c_level);
+    auto [medians, low_ci, high_ci] =
+      preseq::extrapolate_medians_with_ci(cfa, counts_hist);
     auto points = get_points(std::ssize(medians), step_size);
     points.insert(std::cbegin(points), 0.0);
     medians.insert(std::cbegin(medians), 0.0);
