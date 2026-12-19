@@ -23,6 +23,6 @@ find_program(BASH_PROGRAM bash)
 ## Add each test
 add_test(NAME "lc_extrap histogram input" COMMAND bash test/lc_extrap_hist.sh)
 add_test(NAME "lc_extrap values input" COMMAND bash test/lc_extrap_vals.sh)
-add_test(NAME "c_curve mr input" COMMAND bash test/c_curve_mr.sh)
-add_test(NAME "gc_extrap mr input" COMMAND bash test/gc_extrap_mr.sh)
+add_test(NAME "c_curve bed input" COMMAND bash test/c_curve_bed.sh)
+add_test(NAME "gc_extrap bed input" COMMAND bash test/gc_extrap_bed.sh)
 add_test(NAME "bound_pop hist input" COMMAND bash test/bound_pop_hist.sh)
