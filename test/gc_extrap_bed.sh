@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: GPL-3.0
 
 prog=./preseq
-infile=data/SRR1003759_5M_subset.mr
-outdir=gc_extrap_mr_out
+infile=data/SRR1003759_5M_subset.bed
+outdir=gc_extrap_bed_out
 if [[ -e "${infile}" ]]; then
     mkdir -p ${outdir}
     ${prog} gc_extrap --seed 0 -o ${outdir}/out.txt ${infile}
