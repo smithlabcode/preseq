@@ -28,21 +28,18 @@ general and can be used for applications outside of DNA sequencing.
 int
 main(int argc, char *argv[]) {  // NOLINT(*-c-arrays)
   try {
-    CLI::App app{"preseq: analyze DNA sequencing library complexity"};
-    argv = app.ensure_utf8(argv);
+    static constexpr auto about =
+      "preseq: analyze DNA sequencing library complexity";
+    CLI::App app;
+
+    setup_app(app, about, "command", ""s,  //
+              16, 0.20);  // NOLINT(cppcoreguidelines-avoid-magic-numbers)
 
     // ADS: must do this after 'app.ensure_utf8' which is a strange order
     const std::span args(argv, argc);
 
-    app.usage("Usage: preseq command [OPTIONS]");
-    if (argc >= 2)
+    if (argc >= 2)  // ADS: currently does nothing
       app.footer(description);
-
-    // NOLINTBEGIN(cppcoreguidelines-avoid-magic-numbers)
-    app.formatter(std::make_shared<preseq_formatter>());
-    app.get_formatter()->column_width(16);
-    app.get_formatter()->long_option_alignment_ratio(0.2);
-    // NOLINTEND(cppcoreguidelines-avoid-magic-numbers)
 
     app.require_subcommand(0, 1);
     app.allow_extras();
