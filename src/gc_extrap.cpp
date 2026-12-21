@@ -50,9 +50,7 @@ static constexpr auto max_terms_max = 100;
 static constexpr auto n_samples = 100;
 static constexpr auto n_samples_max = 10'000;
 static constexpr auto n_points = 1'000LU;
-// static constexpr auto step_size = 1'000'000UL;
-// static constexpr auto max_step_size = 100'000'000UL;
-static constexpr auto max_fold_extrap = 100.0;
+static constexpr auto max_fold_extrap = 1'000.0;
 static constexpr auto bin_size = 10;
 static constexpr auto max_length = 10'000;
 static constexpr auto base_step_size_max = 10'000'000'000LU;
@@ -121,7 +119,7 @@ sufficiently deep or duplicates removed)""";
   app.add_option("--bin_size", bin_size, "for backwards compatibility")
     ->excludes(bin_size_opt)
     ->group("");
-  app.add_option("-e,--extrap", max_extrap, "max extrap in bp (default: 100x data size)")
+  app.add_option("-e,--extrap", max_extrap, "max extrap in bp (default: 1000x data size)")
     ->option_text("UINT")
     ->check(CLI::Range(1LU, gc_extrap_defaults::max_extrap))
     ->check(CLI::PositiveNumber)
