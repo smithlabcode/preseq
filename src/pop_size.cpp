@@ -68,7 +68,6 @@ sufficiently deep or duplicates removed)""";
   std::uint32_t n_threads{1};
 
   CLI::App app{pop_size_about_msg};
-  auto argv = app.ensure_utf8(std::data(args));
   app.failure_message(
     [&](const CLI::App *a, const CLI::Error &b) -> std::string {
       return std::format("preseq command: {}\n", cmd_name) +
@@ -119,7 +118,7 @@ sufficiently deep or duplicates removed)""";
     std::println("{}", app.help());
     return EXIT_SUCCESS;
   }
-  CLI11_PARSE(app, std::ssize(args), argv);
+  CLI11_PARSE(app, std::ssize(args), std::data(args));
 
   const auto [input_format, input_descr] = get_file_format(infile);
   if (is_unknown(input_format)) {
@@ -150,11 +149,6 @@ sufficiently deep or duplicates removed)""";
 
   const auto distinct_obs =
     std::reduce(std::cbegin(counts_hist), std::cend(counts_hist));
-
-  // ensure that the max terms are acceptable
-  const auto first_zero = preseq::get_first_zero(counts_hist);
-  max_terms = std::min(max_terms, first_zero - 1);
-  max_terms = max_terms - (max_terms % 2 == 1);
   const auto max_extrap = fold_extrap * distinct_obs;
 
   /// ADS: need logic for this
