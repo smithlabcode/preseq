@@ -72,7 +72,6 @@ static constexpr auto max_iter = 100;
 auto
 bound_pop_main(const std::span<char *> args) -> int {
   static constexpr auto cmd_name = "bound_pop";
-  static constexpr auto tolerance = 1e-20;
   const auto normalize =
     [](auto &x) {  // cppcheck-suppress[constParameterReference]
       const auto d = std::reduce(std::cbegin(x), std::cend(x));
@@ -169,36 +168,29 @@ bound_pop_main(const std::span<char *> args) -> int {
   const double distinct_obs =
     std::reduce(std::cbegin(counts_hist), std::cend(counts_hist));
 
-  auto measure_moments = preseq::get_measure_moments(counts_hist);
-
   std::vector<nlohmann::json> samples;
   std::vector<preseq::moment_sequence_t> moment_sequences;
   nlohmann::json output;
 
+  auto [n_points, observed_moments] =
+    preseq::get_posdef_moment_sequence(counts_hist, n_points_max);
+
   if (quick_mode) {
-    if (std::size(measure_moments) > 2 * n_points_max)
-      measure_moments.resize(2 * n_points_max);
-
-    auto [n_points, pd_mom_seq] =
-      preseq::get_posdef_moment_sequence(measure_moments, tolerance);
-    preseq::moment_sequence_t obs_mom_seq(pd_mom_seq);
-
+    preseq::moment_sequence_t obs_mom_seq(observed_moments);
     auto [points, weights] =
-      obs_mom_seq.lower_quadrature_rules(n_points, tolerance, max_iter);
-
+      obs_mom_seq.lower_quadrature_rules(n_points, max_iter);
     normalize(weights);
-
     const auto n_1 = counts_hist[1];
     const auto term = [n_1](const auto w, const auto p) { return n_1 * w / p; };
-    auto estimated_unobs =
+    auto estimated_unobserved =
       std::inner_product(std::cbegin(weights), std::cend(weights),
                          std::cbegin(points), 0.0, std::plus<>(), term);
-    estimated_unobs = std::max(estimated_unobs, 0.0) + distinct_obs;
-    if (estimated_unobs == distinct_obs)
+    estimated_unobserved = std::max(estimated_unobserved, 0.0) + distinct_obs;
+    if (estimated_unobserved == distinct_obs)
       n_points = 0;
 
     output = {
-      {"quadrature_estimated_unobs", estimated_unobs},
+      {"quadrature_estimated_unobserved", estimated_unobserved},
       {"n_points", n_points},
     };
   }
@@ -206,55 +198,48 @@ bound_pop_main(const std::span<char *> args) -> int {
     // do samples
     auto resampler = preseq::hist_resampler(counts_hist, rng_seed);
     std::vector<double> quad_estimates;
-    const auto lim = std::min(max_iter, n_samples);
-    for (auto i = 0U; i < lim; ++i) {
-      const auto sample_hist = resampler.resample();
+    for (auto i = 0U; i < n_samples; ++i) {
+      const auto sampled_hist = resampler.resample();
       const auto sampled_distinct =
-        std::reduce(std::cbegin(sample_hist), std::cend(sample_hist));
-      // const auto sampled_moments = get_moments(sample_hist, n_points_max);
-      auto sampled_moments = preseq::get_measure_moments(sample_hist);
-      if (std::size(sampled_moments) > 2 * n_points_max)
-        sampled_moments.resize(2 * n_points_max);
-
-      auto [n_points, pd_mom_seq] =
-        preseq::get_posdef_moment_sequence(sampled_moments, tolerance);
-
-      preseq::moment_sequence_t obs_mom_seq(pd_mom_seq);
+        std::reduce(std::cbegin(sampled_hist), std::cend(sampled_hist));
+      auto [n_points, moments] =
+        preseq::get_posdef_moment_sequence(sampled_hist, n_points_max);
+      preseq::moment_sequence_t obs_mom_seq(moments);
       auto [points, weights] =
-        obs_mom_seq.lower_quadrature_rules(n_points, tolerance, max_iter);
+        obs_mom_seq.lower_quadrature_rules(n_points, max_iter);
       normalize(weights);
-
       const auto n_1 = counts_hist[1];
       const auto prod_term = [n_1](const auto w, const auto p) {
         return n_1 * w / p;
       };
-      auto estimated_unobs =
+      auto estimated_unobserved =
         std::inner_product(std::cbegin(weights), std::cend(weights),
                            std::cbegin(points), 0.0, std::plus{}, prod_term);
-      estimated_unobs = std::max(estimated_unobs, 0.0) + sampled_distinct;
+      estimated_unobserved =
+        std::max(estimated_unobserved, 0.0) + sampled_distinct;
       if (report_samples) {
         samples.push_back(nlohmann::json({
-          {"sampled_moments", sampled_moments},
+          {"moments", moments},
           {"points", points},
           {"weights", weights},
-          {"estimated_unobs", estimated_unobs},
+          {"estimated_unobserved", estimated_unobserved},
         }));
         moment_sequences.emplace_back(obs_mom_seq);
       }
-      quad_estimates.push_back(estimated_unobs);
+      quad_estimates.push_back(estimated_unobserved);
     }
 
     std::ranges::sort(quad_estimates);
     const auto alpha = 1.0 - c_level;
 
     output = {
-      {"median_estimated_unobs", median_from_sorted(quad_estimates)},
+      {"median_estimated_unobserved", median_from_sorted(quad_estimates)},
       {"lower_ci", quantile_from_sorted(quad_estimates, alpha / 2)},
       {"upper_ci", quantile_from_sorted(quad_estimates, 1.0 - alpha / 2)},
     };
   }
 
-  if (verbose)
+  if (verbose)  // ADS: verbose output happens before 'output' grows too big
     std::println("{}", output.dump(4));
 
   std::ofstream out(outfile);
@@ -263,7 +248,7 @@ bound_pop_main(const std::span<char *> args) -> int {
   output["total_observations"] = n_observations;
   output["distinct_observations"] = distinct_obs;
   output["max_count"] = std::size(counts_hist) - 1;
-  output["observed_moments"] = measure_moments;
+  output["observed_moments"] = observed_moments;
   if (report_samples) {
     output["moment_sequences"] =
       nlohmann::json::parse(to_string(moment_sequences));
