@@ -192,7 +192,6 @@ sufficiently deep or duplicates removed)""";
   if (two_fold_extrap < 0.0)
     throw std::runtime_error(saturation_error_message);
   // check that min required count is satisfied
-  max_terms = preseq::get_max_terms(coverage_hist, max_terms);
   if (std::cmp_less(max_terms, min_required_counts))
     throw std::runtime_error(min_required_counts_error_message);
 
