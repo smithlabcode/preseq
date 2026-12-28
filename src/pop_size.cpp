@@ -198,7 +198,7 @@ sufficiently deep or duplicates removed)""";
   if (single_estimate) {
     if (verbose)
       std::println("estimating yield curve...");
-    const auto estimates = libpreseq::extrapolate_once(cfa, counts_hist);
+    const auto estimates = libpreseq::extrapolate(cfa, counts_hist);
     if (estimates.empty())
       throw std::runtime_error(
         "single estimate failed, run full mode for estimates");

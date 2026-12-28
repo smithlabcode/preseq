@@ -257,8 +257,7 @@ sufficiently deep or duplicates removed)""";
   if (single_estimate) {
     if (verbose)
       std::println("estimating coverage yield curve...");
-    const auto coverage_estimates =
-      libpreseq::extrapolate_once(cfa, coverage_hist);
+    const auto coverage_estimates = libpreseq::extrapolate(cfa, coverage_hist);
     if (coverage_estimates.empty()) {
       std::println("Single estimate failed. Run in full mode for estimates");
       return EXIT_FAILURE;
