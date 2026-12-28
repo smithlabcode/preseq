@@ -1,62 +1,114 @@
-/* Copyright (C) 2013-2026 Andrew D. Smith and Timothy Daley
- *
- * This program is free software: you can redistribute it and/or modify it under
- * the terms of the GNU General Public License as published by the Free Software
- * Foundation, either version 3 of the License, or (at your option) any later
- * version.
- *
- * This program is distributed in the hope that it will be useful, but WITHOUT
- * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
- * FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more
- * details.
- *
- * You should have received a copy of the GNU General Public License along with
- * this program.  If not, see <http://www.gnu.org/licenses/>.
- */
+// SPDX-License-Identifier: GPL-3.0; Copyright 2026 Andrew D Smith
 
 #include "moment_sequence.hpp"
+#include "lnfact.hpp"
+
+#include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <cassert>
 #include <cmath>
-#include <format>
-#include <iterator>
+#include <cstddef>
+#include <cstdint>
 #include <numeric>
 #include <ranges>
+#include <span>
+#include <string>
+#include <tuple>
 #include <utility>  // IWYU pragma: keep
 #include <vector>
 
-[[nodiscard]] constexpr auto
-is_positive(const double x) {
-  return x > 0.0 && std::isfinite(x);
+namespace preseq {
+
+// clang-format off
+// LCOV_EXCL_START
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_ONLY_SERIALIZE(
+  preseq::moment_sequence_t,
+  moments,
+  alpha,
+  beta
+);
+// LCOV_EXCL_STOP
+// clang-format on
+
+[[nodiscard]] auto
+moment_sequence_t::tostring() const -> std::string {
+  return nlohmann::json(*this).dump();
+}
+
+/// Get measure moments from a histogram of counts. See Good & Toulmin (1953)
+/// pp. 49, formula for r*.
+///
+/// h: a counts histogram, where the entry at index 0 is ignored and the size is
+///    at least 2.
+[[nodiscard]] static auto
+get_measure_moments(const std::span<const double> h) -> std::vector<double> {
+  // mu_r = (r + 1)! n_{r+1} / n_1
+  assert(std::cmp_greater(std::size(h), 1));
+  const auto log_h1 = std::log(h[1]);
+  std::vector<double> measure_moments;
+  for (auto i = 1; i < std::ssize(h) && h[i] > 0.0; ++i) {
+    const auto m = std::exp(lnfact(i) + std::log(h[i]) - log_h1);
+    if (!std::isfinite(m))
+      break;
+    measure_moments.push_back(m);
+  }
+  return measure_moments;
+}
+
+[[nodiscard]] static constexpr auto
+not_positive(const double x) {
+  return x <= 0.0 || !std::isfinite(x);
 }
 
 // check the moment sequence to avoid non-positive elements and truncate at
 // first non-positive element if found
 static auto
 truncate_before_non_positive(std::vector<double> &moments) {
-  const auto lam = [&](const auto x) { return x <= 0.0 || !std::isfinite(x); };
-  const auto first_non_positive = std::ranges::find_if(moments, lam);
+  const auto lambda = [&](const auto x) { return not_positive(x); };
+  const auto first_non_positive = std::ranges::find_if(moments, lambda);
   moments.resize(std::distance(std::begin(moments), first_non_positive));
 }
 
-MomentSequence::MomentSequence(const std::vector<double> &m) : moments{m} {
-  truncate_before_non_positive(moments);
-  unmodified_chebyshev();  // calculate 3-term recurrence
+static void
+unmodified_chebyshev(moment_sequence_t &ms) {
+  const auto n_points = std::ssize(ms.moments) / 2;  // must be floor
+  auto a = std::vector(n_points, 0.0);
+  auto b = std::vector(n_points - 1, 0.0);
+  const auto dim = 2 * n_points;  // down to odd number ??
+  auto sigma = std::vector(dim, std::vector(dim, 0.0));
+  a[0] = ms.moments[1] / ms.moments[0];  // initialization
+  // ADS: sigma[-1][l] = 0??
+  // clang-format off
+  for (auto l = 0; l < dim; ++l) sigma[0][l] = ms.moments[l];
+  for (auto k = 1; k <= n_points; ++k) {
+    for (auto l = k; l < dim - k; ++l) {
+      sigma[k][l] = sigma[k-1][l + 1] - a[k-1] * sigma[k-1][l];
+      if (k > 1) sigma[k][l] -= b[k-2] * sigma[k-2][l];
+    }
+    if (k == n_points) continue;
+    a[k] = sigma[k][k+1] / sigma[k][k] - sigma[k-1][k] / sigma[k-1][k-1];
+    b[k-1] = sigma[k][k] / sigma[k-1][k-1];
+  }
+  // clang-format on
+  std::swap(ms.alpha, a);
+  std::swap(ms.beta, b);
 }
 
-void
+moment_sequence_t::moment_sequence_t(const std::span<const double> m) :
+  moments{std::cbegin(m), std::cend(m)} {
+  truncate_before_non_positive(moments);
+  unmodified_chebyshev(*this);  // calculate 3-term recurrence
+}
+
+static void
 LU_decomp(std::vector<std::vector<double>> &A, std::vector<int> &P) {
-  const std::size_t N = std::size(A);
+  const auto N = std::ssize(A);
+  P = std::views::iota(0, N + 1) | std::ranges::to<std::vector>();
 
-  P.resize(N + 1);
-  std::ranges::generate_n(std::begin(P), std::ssize(P),
-                          [n{0}]  // cppcheck-suppress[syntaxError]
-                          mutable { return n++; });
-
-  for (auto i = 0LU; i < N; ++i) {
+  for (auto i = 0L; i < N; ++i) {
     double maxA{};
-    std::size_t max_i = i;
+    std::int64_t max_i = i;
 
     for (auto k = i; k < N; ++k) {
       auto absA = std::fabs(A[k][i]);
@@ -82,7 +134,7 @@ LU_decomp(std::vector<std::vector<double>> &A, std::vector<int> &P) {
 
 [[nodiscard]] static auto
 LU_determinant(const std::vector<std::vector<double>> &A,
-               const std::vector<int> &P) -> double {
+               const std::span<const int> P) -> double {
   assert(std::size(A) < std::size(P));
   const auto N = std::size(A);
   double det = 1.0;
@@ -91,58 +143,69 @@ LU_determinant(const std::vector<std::vector<double>> &A,
   return (((P[N] - N) % 2 == 0) ? 1 : -1) * det;
 }
 
-/////////////////////////////////////////////////////
-// test Hankel moment matrix
+[[nodiscard]] static auto
+get_hankel_matrix(const auto &moments, const auto n)
+  -> std::vector<std::vector<double>> {
+  assert(std::cmp_less(2 * n - 1, std::size(moments)));
+  auto hankel_matrix = std::vector(n, std::vector(n, 0.0));
+  for (auto col = 0; col < n; ++col)
+    for (auto row = 0; row < n; ++row)
+      hankel_matrix[col][row] = moments[col + row];
+  return hankel_matrix;
+}
 
-// ensure moment sequence is positive definite by truncating moment sequence as
-// needed
-auto
-ensure_positive_definite_moment_sequence(
-  std::vector<double> &moments, const double tolerance) -> std::size_t {
-  const std::size_t min_hankel_dim = 1;
-  std::size_t hankel_dim = 2;
-  if (std::size(moments) < 2 * hankel_dim)
-    return min_hankel_dim;
+[[nodiscard]] static auto
+get_shifted_hankel(const auto &moments, const auto n)
+  -> std::vector<std::vector<double>> {
+  assert(std::cmp_less(2 * n - 1, std::size(moments)));
+  auto shifted_hankel_matrix = std::vector(n, std::vector(n, 0.0));
+  for (auto col = 0; col < n; ++col)
+    for (auto row = 0; row < n; ++row)
+      shifted_hankel_matrix[col][row] = moments[col + row + 1];
+  return shifted_hankel_matrix;
+}
 
-  while (2 * hankel_dim - 1 < std::size(moments)) {
-    std::vector<std::vector<double>> hankel_mat(
-      hankel_dim, std::vector<double>(hankel_dim, 0.0));
-    for (std::size_t c_idx = 0; c_idx < hankel_dim; ++c_idx)
-      for (std::size_t r_idx = 0; r_idx < hankel_dim; ++r_idx)
-        hankel_mat[c_idx][r_idx] = moments[c_idx + r_idx];
+// test Hankel moment matrix to ensure the moment sequence is positive
+// definite
+[[nodiscard]] auto
+get_posdef_moment_sequence(const std::span<const double> hist,
+                           const std::uint32_t n_points_max)
+  -> std::tuple<std::int64_t, std::vector<double>> {
+  static constexpr auto tolerance = 1e-20;
+  static constexpr auto min_hankel_dimension = 2LU;
 
-    std::vector<int> perm;
-    LU_decomp(hankel_mat, perm);
-    const double hankel_mat_det = LU_determinant(hankel_mat, perm);
+  auto moments = preseq::get_measure_moments(hist);
+  if (2 * n_points_max < std::size(moments))
+    moments.resize(2 * n_points_max);
 
-    std::vector<std::vector<double>> shift_hankel_matrix(
-      hankel_dim, std::vector<double>(hankel_dim, 0.0));
-    for (std::size_t c_idx = 0; c_idx < hankel_dim; ++c_idx)
-      for (std::size_t r_idx = 0; r_idx < hankel_dim; ++r_idx)
-        shift_hankel_matrix[c_idx][r_idx] = moments[c_idx + r_idx + 1];
+  std::int64_t dim = min_hankel_dimension;
+  const auto lim = std::ssize(moments) / 2 + 1;
+  for (auto dim_attempt = dim; dim_attempt < lim; ++dim_attempt) {
+    // do Hankel matrix
+    auto hankel_matrix = get_hankel_matrix(moments, dim_attempt);
+    std::vector<int> hankel_perm;
+    LU_decomp(hankel_matrix, hankel_perm);
+    const auto hankel_matrix_det = LU_determinant(hankel_matrix, hankel_perm);
 
-    std::vector<int> s_perm;
-    LU_decomp(shift_hankel_matrix, s_perm);
-    const double shift_hankel_mat_det =
-      LU_determinant(shift_hankel_matrix, s_perm);
+    // do shifted Hankel matrix
+    auto shifted = get_shifted_hankel(moments, dim_attempt);
+    std::vector<int> shifted_perm;
+    LU_decomp(shifted, shifted_perm);
+    const auto shifted_det = LU_determinant(shifted, shifted_perm);
 
-    if (hankel_mat_det > tolerance && shift_hankel_mat_det > tolerance) {
-      ++hankel_dim;
-    }
-    else {
-      --hankel_dim;
-      moments.resize(2 * hankel_dim);
-      return hankel_dim;
-    }
+    // check that determinants are good
+    if (hankel_matrix_det < tolerance || shifted_det < tolerance)
+      break;
+    dim = dim_attempt;
   }
-
-  return std::max(hankel_dim - 1, min_hankel_dim);
+  moments.resize(2 * (dim + 1));
+  return std::tuple{dim, std::move(moments)};
 }
 
 /// 3 term relations
 
-// check 3 term recurrence to avoid non-positive elements truncate if
-// non-positive element found
+/// check 3 term recurrence to avoid non-positive elements truncate if
+/// non-positive element found
 static void
 check_three_term_relation(std::vector<double> &a, std::vector<double> &b) {
   // abort if first entry is zero or smaller
@@ -150,7 +213,7 @@ check_three_term_relation(std::vector<double> &a, std::vector<double> &b) {
     a.clear();
     b.clear();
   }
-  for (std::size_t i = 0; i < std::size(b); ++i)
+  for (std::uint64_t i = 0; i < std::size(b); ++i)
     // ADS: some strange logic here
     if (b[i] <= 0.0 || !std::isfinite(b[i]) || a[i + 1] <= 0.0 ||
         !std::isfinite(a[i + 1])) {
@@ -160,23 +223,21 @@ check_three_term_relation(std::vector<double> &a, std::vector<double> &b) {
     }
 }
 
+/// un-normalized 3 term recurrence
 void
-MomentSequence::unmodified_chebyshev() {
-  const auto n_points = static_cast<std::size_t>(
-    std::floor(static_cast<double>(std::size(moments)) / 2.0));
-  std::vector<double> a(n_points, 0.0);
-  std::vector<double> b(n_points - 1, 0.0);
-
+moment_sequence_t::full_three_term_recurrence(std::vector<double> &full_alpha,
+                                              std::vector<double> &full_beta) {
+  const auto n_points = std::ssize(moments) / 2;  // floor is required
+  auto a = std::vector(n_points, 0.0);
+  auto b = std::vector(n_points - 1, 0.0);
   const auto dim = 2 * n_points;
-  auto sigma = std::vector(dim, std::vector<double>(dim, 0.0));
-  // initialization
-  a[0] = moments[1] / moments[0];
+  auto sigma = std::vector(dim, std::vector(dim, 0.0));
+  a[0] = moments[1] / moments[0];  // initialization
   // sigma[-1][l] = 0
-  for (std::size_t l = 0; l < dim; ++l)
+  for (auto l = 0; l < dim; ++l)
     sigma[0][l] = moments[l];
-
-  for (std::size_t k = 1; k <= n_points; ++k) {
-    for (std::size_t l = k; l < dim - k; ++l) {
+  for (auto k = 1; k <= n_points; ++k) {
+    for (auto l = k; l < dim - k; ++l) {
       sigma[k][l] = sigma[k - 1][l + 1] - a[k - 1] * sigma[k - 1][l];
       if (k > 1)
         sigma[k][l] -= b[k - 2] * sigma[k - 2][l];
@@ -187,80 +248,45 @@ MomentSequence::unmodified_chebyshev() {
       b[k - 1] = sigma[k][k] / sigma[k - 1][k - 1];
     }
   }
-
-  alpha = a;
-  beta = b;
+  std::swap(full_alpha, a);
+  std::swap(full_beta, b);
 }
 
-// un-normalized 3 term recurrence
-void
-MomentSequence::full_three_term_recurrence(std::vector<double> &full_alpha,
-                                           std::vector<double> &full_beta) {
-  const auto n_points = static_cast<std::size_t>(
-    std::floor(static_cast<double>(std::size(moments)) / 2.0));
+/// Quadrature Methods
 
-  std::vector<double> a(n_points, 0.0);
-  std::vector<double> b(n_points - 1, 0.0);
-
-  const auto dim = 2 * n_points;
-  auto sigma = std::vector(dim, std::vector<double>(dim, 0.0));
-  // initialization
-  a[0] = moments[1] / moments[0];
-  // sigma[-1][l] = 0
-  for (std::size_t l = 0; l < dim; ++l)
-    sigma[0][l] = moments[l];
-
-  for (std::size_t k = 1; k <= n_points; ++k) {
-    for (std::size_t l = k; l < dim - k; ++l) {
-      sigma[k][l] = sigma[k - 1][l + 1] - a[k - 1] * sigma[k - 1][l];
-      if (k > 1)
-        sigma[k][l] -= b[k - 2] * sigma[k - 2][l];
-    }
-    if (k != n_points) {
-      a[k] =
-        sigma[k][k + 1] / sigma[k][k] - sigma[k - 1][k] / sigma[k - 1][k - 1];
-      b[k - 1] = sigma[k][k] / sigma[k - 1][k - 1];
-    }
-  }
-
-  full_alpha.swap(a);
-  full_beta.swap(b);
-}
-
-/////////////////////////////////////////////////////
-// Quadrature Methods
-
-// one iteration of QR:
-// following eq's 3.3 of Golub & Welsh
-// one iteration is Z_N-1*Z_N-2*...*Z_1*X*Z_1*...*Z_N-1
-// Z_j is givens matrix to zero out the j+1,j'th element of X
+/// one iteration of QR:
+/// following eq's 3.3 of Golub & Welsh
+/// one iteration is Z_N-1*Z_N-2*...*Z_1*X*Z_1*...*Z_N-1
+/// Z_j is givens matrix to zero out the j+1,j'th element of X
 static void
-QR_iteration(std::vector<double> &alpha, std::vector<double> &beta,
+QR_iteration(std::vector<double> &alpha,
+             std::vector<double> &beta,
              std::vector<double> &weights) {
   // initialize variables
-  std::vector<double> sin_theta(std::size(alpha), 0.0);
-  std::vector<double> cos_theta(std::size(alpha), 0.0);
+  const auto alpha_dim = std::size(alpha);
+  auto sin_theta = std::vector(alpha_dim, 0.0);
+  auto cos_theta = std::vector(alpha_dim, 0.0);
 
-  std::vector<double> a(std::size(alpha), 0.0);
-  std::vector<double> a_bar(std::size(alpha), 0.0);
+  auto a = std::vector(alpha_dim, 0.0);
+  auto a_bar = std::vector(alpha_dim, 0.0);
   a_bar[0] = alpha[0];
 
-  std::vector<double> b(beta);
-  std::vector<double> b_bar(std::size(alpha), 0.0);
+  auto b = beta;
+  auto b_bar = std::vector(alpha_dim, 0.0);
   b_bar[0] = alpha[0];
-  std::vector<double> b_tilde(std::size(alpha), 0.0);
+  auto b_tilde = std::vector(alpha_dim, 0.0);
   b_tilde[0] = beta[0];
 
-  std::vector<double> d(std::size(alpha), 0.0);
+  auto d = std::vector(alpha_dim, 0.0);
   d[0] = beta[0];
 
-  std::vector<double> z(weights);
-  std::vector<double> z_bar(std::size(weights), 0.0);
+  auto z = weights;
+  auto z_bar = std::vector(std::size(weights), 0.0);
   z_bar[0] = z[0];
 
-  for (std::size_t j = 0; j + 1 < std::size(alpha); ++j) {
+  for (std::uint64_t j = 0; j + 1 < alpha_dim; ++j) {
     // for d and b_bar, j here is j-1 in G&W
-    if (d[j] == 0.0 && b_bar[j] == 0.0) {
+    if (d[j] == 0.0 && b_bar[j] == 0.0) {  // ADS: need tolerance here
       sin_theta[j] = 0.0;
       cos_theta[j] = 1.0;
     }
@@ -304,18 +330,16 @@ QR_iteration(std::vector<double> &alpha, std::vector<double> &beta,
 }
 
 [[nodiscard]] static auto
-check_positivity(const std::vector<double> &v) -> bool {
-  const auto not_positive = [](const auto x) {
-    return x <= 0.0 || std::isinf(x);
-  };
-  return std::ranges::find_if(v, not_positive) == std::cend(v);
+check_positivity(const std::span<const double> v) -> bool {
+  const auto lambda = [&](const auto x) { return not_positive(x); };
+  return std::ranges::find_if(v, lambda) == std::cend(v);
 }
 
 auto
-MomentSequence::lower_quadrature_rules(const std::size_t n_points,
-                                       const double tol,
-                                       const std::size_t max_iter)
+moment_sequence_t::lower_quadrature_rules(const std::uint64_t n_points,
+                                          const std::uint64_t max_iter)
   -> std::tuple<std::vector<double>, std::vector<double>> {
+  static constexpr auto tol = 1e-20;
   const auto abs_sum = [](const auto a, const auto b) {
     return a + std::fabs(b);
   };
@@ -336,27 +360,37 @@ MomentSequence::lower_quadrature_rules(const std::size_t n_points,
   // the nu here is the square of the off-diagonal of the Jacobi matrix
   std::ranges::for_each(b, [](auto &b_val) { b_val = std::sqrt(b_val); });
 
-  std::vector<double> eigenvec(std::size(a), 0.0);
+  auto eigenvec = std::vector(std::size(a), 0.0);
   eigenvec[0] = 1.0;
   auto eigenvals = a;
   auto qr_beta = b;
 
   // in QR, off-diagonals go to zero use off diags for convergence
   auto error_sum = abs_sum_vec(qr_beta);
-  for (std::size_t iter{}; iter < max_iter && error_sum > tol; ++iter) {
+  for (auto iter = 0LU; iter < max_iter && error_sum > tol; ++iter) {
     QR_iteration(eigenvals, qr_beta, eigenvec);
     error_sum = abs_sum_vec(qr_beta);
   }
 
   // eigenvalues are on diagonal of J
-  const bool points_are_positive = check_positivity(eigenvals);
-  if (!points_are_positive) {
-    eigenvals.clear();
-    eigenvec.clear();
-  }
+  if (!check_positivity(eigenvals))
+    return {};
 
   // square entries in the weights vector
   std::ranges::for_each(eigenvec, [](auto &x) { x *= x; });
 
   return std::tuple{std::move(eigenvals), std::move(eigenvec)};
+}
+
+}  // namespace preseq
+
+[[nodiscard]] auto
+to_string(const preseq::moment_sequence_t &x) -> std::string {
+  return x.tostring();
+}
+
+[[nodiscard]] auto
+to_string(const std::span<const preseq::moment_sequence_t> x) -> std::string {
+  static constexpr auto n_indent = 4;
+  return nlohmann::json(x).dump(n_indent);
 }

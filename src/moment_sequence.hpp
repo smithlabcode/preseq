@@ -1,61 +1,60 @@
-/* Copyright (C) 2013-2026 Andrew D. Smith and Timothy Daley
- *
- * This program is free software: you can redistribute it and/or modify it under
- * the terms of the GNU General Public License as published by the Free Software
- * Foundation, either version 3 of the License, or (at your option) any later
- * version.
- *
- * This program is distributed in the hope that it will be useful, but WITHOUT
- * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
- * FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more
- * details.
- *
- * You should have received a copy of the GNU General Public License along with
- * this program.  If not, see <http://www.gnu.org/licenses/>.
- */
+// SPDX-License-Identifier: GPL-3.0; Copyright 2026 Andrew D Smith
 
-#ifndef SRC_MOMENT_SEQUENCE_HPP_
-#define SRC_MOMENT_SEQUENCE_HPP_
+#ifndef MOMENT_SEQUENCE_HPP_
+#define MOMENT_SEQUENCE_HPP_
 
-#include "nlohmann/json.hpp"
-
-#include <cstddef>
+#include <cstdint>
+#include <format>
+#include <ostream>
+#include <random>
+#include <ranges>
+#include <span>
+#include <string>
 #include <vector>
 
-// test Hankel moment matrix to ensure the moment sequence is positive definite
-auto
-ensure_positive_definite_moment_sequence(std::vector<double> &moments,
-                                         const double tolerance) -> std::size_t;
+namespace preseq {
 
-class MomentSequence {
-public:
-  MomentSequence() = default;
-  explicit MomentSequence(const std::vector<double> &observed_moments);
-  MomentSequence(const std::vector<double> &alpha,
-                 const std::vector<double> &beta) : alpha{alpha}, beta{beta} {};
+// test Hankel moment matrix to ensure the moment sequence is positive definite
+[[nodiscard]] auto
+get_posdef_moment_sequence(const std::span<const double> hist,
+                           const std::uint32_t n_points_max)
+  -> std::tuple<std::int64_t, std::vector<double>>;
+
+struct moment_sequence_t {
+  moment_sequence_t() = default;
+  explicit moment_sequence_t(const std::span<const double> observed_moments);
+  moment_sequence_t(const std::span<const double> alpha,
+                    const std::span<const double> beta) :
+    alpha(std::cbegin(alpha), std::cend(alpha)),
+    beta(std::cbegin(beta), std::cend(beta)) {};
 
   // quadrature rules using QR on Jacobi matrix
   [[nodiscard]] auto
-  lower_quadrature_rules(const std::size_t n_points, const double tolerance,
-                         const std::size_t max_iter)
+  lower_quadrature_rules(const std::uint64_t n_points,
+                         const std::uint64_t max_iter)
     -> std::tuple<std::vector<double>, std::vector<double>>;
 
-private:
-  // Estimate 3-term recurrence
-  // these will be removed from the header when they are tested
-  void
-  unmodified_chebyshev();
+  auto
+  operator<=>(const moment_sequence_t &) const = default;
+
+  [[nodiscard]] auto
+  tostring() const -> std::string;
 
   void
   full_three_term_recurrence(std::vector<double> &full_alpha,
                              std::vector<double> &full_beta);
 
   std::vector<double> moments;
-  // 3-term recurrence
-  std::vector<double> alpha;
-  std::vector<double> beta;
-
-  NLOHMANN_DEFINE_TYPE_INTRUSIVE(MomentSequence, moments, alpha, beta)
+  std::vector<double> alpha;  // alpha from 3-term recurrence
+  std::vector<double> beta;   // beta from 3-term recurrence
 };
 
-#endif  // SRC_MOMENT_SEQUENCE_HPP_
+}  // namespace preseq
+
+[[nodiscard]] auto
+to_string(const preseq::moment_sequence_t &) -> std::string;
+
+[[nodiscard]] auto
+to_string(const std::span<const preseq::moment_sequence_t>) -> std::string;
+
+#endif  // MOMENT_SEQUENCE_HPP_
