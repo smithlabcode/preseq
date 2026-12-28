@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0; Copyright 2026 Andrew D Smith
 
 #include "moment_sequence.hpp"
-#include "lnfact.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -48,7 +47,8 @@ get_measure_moments(const std::span<const double> h) -> std::vector<double> {
   const auto log_h1 = std::log(h[1]);
   std::vector<double> measure_moments;
   for (auto i = 1; i < std::ssize(h) && h[i] > 0.0; ++i) {
-    const auto m = std::exp(lnfact(i) + std::log(h[i]) - log_h1);
+    const auto m = std::exp(std::lgamma(static_cast<double>(i) + 1.0) +
+                            std::log(h[i]) - log_h1);
     if (!std::isfinite(m))
       break;
     measure_moments.push_back(m);
