@@ -42,7 +42,7 @@ struct genomic_interval {
   hts_pos_t stop{};
   int strand{'+'};
   auto operator<=>(const genomic_interval &) const = default;
-  [[nodiscard]] auto size() const -> std::size_t { return stop - start; }
+  [[nodiscard]] auto size() const -> std::uint64_t { return stop - start; }
   auto
   initialize(const std::string &line,
              std::string &prev_chrom,
@@ -164,7 +164,7 @@ static auto
 update_counts_hist(const auto &curr,
                    const auto &prev,
                    std::vector<double> &counts_hist,
-                   std::size_t &current_count) {
+                   std::uint64_t &current_count) {
   if (curr == prev) {
     ++current_count;
     return;
