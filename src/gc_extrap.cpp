@@ -188,7 +188,7 @@ sufficiently deep or duplicates removed)""";
       : load_coverage_counts(infile, seed, bin_size, max_length, use_strand);
 
   // check to make sure library is not overly saturated
-  const double two_fold_extrap = preseq::good_toulmin_2x(coverage_hist);
+  const double two_fold_extrap = libpreseq::good_toulmin_2x(coverage_hist);
   if (two_fold_extrap < 0.0)
     throw std::runtime_error(saturation_error_message);
   // check that min required count is satisfied
@@ -243,7 +243,7 @@ sufficiently deep or duplicates removed)""";
 
   static constexpr auto max_iter_per_boot = 100;
   const auto max_iter = max_iter_per_boot * n_samples;
-  const auto cfa = preseq::cfa_t{
+  const auto cfa = libpreseq::cfa_t{
     .max_terms = max_terms,
     .diagonal = diagonal,
     .allow_defects = allow_defects,
@@ -258,7 +258,7 @@ sufficiently deep or duplicates removed)""";
     if (verbose)
       std::println("estimating coverage yield curve...");
     const auto coverage_estimates =
-      preseq::extrapolate_once(cfa, coverage_hist);
+      libpreseq::extrapolate_once(cfa, coverage_hist);
     if (coverage_estimates.empty()) {
       std::println("Single estimate failed. Run in full mode for estimates");
       return EXIT_FAILURE;
@@ -277,7 +277,7 @@ sufficiently deep or duplicates removed)""";
                    "estimating confidence intervals...",
                    cfa);
     auto [medians, low_ci, high_ci] =
-      preseq::extrapolate_medians_with_ci(cfa, coverage_hist);
+      libpreseq::extrapolate_medians_with_ci(cfa, coverage_hist);
     mult_all(bin_size, medians, low_ci, high_ci);
     auto points = get_points(std::ssize(medians), base_step_size);
     points.insert(std::cbegin(points), 0.0);

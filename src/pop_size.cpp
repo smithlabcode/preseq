@@ -172,7 +172,7 @@ sufficiently deep or duplicates removed)""";
   }
 
   // check to make sure library is not overly saturated
-  const double two_fold_extrap = preseq::good_toulmin_2x(counts_hist);
+  const double two_fold_extrap = libpreseq::good_toulmin_2x(counts_hist);
   if (two_fold_extrap < 0.0)
     throw std::runtime_error(
       "Saturation expected at double initial sample size."
@@ -184,7 +184,7 @@ sufficiently deep or duplicates removed)""";
 
   static constexpr auto max_iter_per_sample = 10;
   const auto max_iter = max_iter_per_sample * n_samples;
-  const auto cfa = preseq::cfa_t{
+  const auto cfa = libpreseq::cfa_t{
     .max_terms = max_terms,
     .diagonal = diagonal,
     .allow_defects = allow_defects,
@@ -198,7 +198,7 @@ sufficiently deep or duplicates removed)""";
   if (single_estimate) {
     if (verbose)
       std::println("estimating yield curve...");
-    const auto estimates = preseq::extrapolate_once(cfa, counts_hist);
+    const auto estimates = libpreseq::extrapolate_once(cfa, counts_hist);
     if (estimates.empty())
       throw std::runtime_error(
         "single estimate failed, run full mode for estimates");
@@ -221,7 +221,7 @@ sufficiently deep or duplicates removed)""";
       std::println("estimating confidence intervals...");
     }
     const auto [medians, low_ci, high_ci] =
-      preseq::extrapolate_medians_with_ci(cfa, counts_hist);
+      libpreseq::extrapolate_medians_with_ci(cfa, counts_hist);
     const std::uint64_t n_ests = std::size(medians) - 1;
     if (n_ests < 2)
       throw std::runtime_error("problem with number of estimates in pop_size");

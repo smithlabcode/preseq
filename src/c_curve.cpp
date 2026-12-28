@@ -146,8 +146,8 @@ c_curve_main(const std::span<char *> args) -> int {
 
   const auto interps =
     step_size_opt->empty()
-      ? preseq::interpolate_distinct_points(counts_hist, n_points)
-      : preseq::interpolate_distinct_step(counts_hist, step_size);
+      ? libpreseq::interpolate_distinct_points(counts_hist, n_points)
+      : libpreseq::interpolate_distinct_step(counts_hist, step_size);
   using std::string_literals::operator""s;
   const auto header = std::vector({
     "N_TOTAL"s,

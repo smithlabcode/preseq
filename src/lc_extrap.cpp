@@ -167,7 +167,7 @@ sufficiently deep or duplicates removed)""";
     }
   }();
   // check to make sure library is not overly saturated
-  const double two_fold_extrap = preseq::good_toulmin_2x(counts_hist);
+  const double two_fold_extrap = libpreseq::good_toulmin_2x(counts_hist);
   if (two_fold_extrap < 0.0)
     throw std::runtime_error(saturation_error_message);
   // check that min required count is satisfied
@@ -202,7 +202,7 @@ sufficiently deep or duplicates removed)""";
 
   static constexpr auto max_iter_per_boot = 10;
   const auto max_iter = max_iter_per_boot * n_samples;
-  const auto cfa = preseq::cfa_t{
+  const auto cfa = libpreseq::cfa_t{
     .max_terms = max_terms,
     .diagonal = diagonal,
     .allow_defects = allow_defects,
@@ -216,7 +216,7 @@ sufficiently deep or duplicates removed)""";
   if (single_estimate) {
     if (verbose)
       std::println("estimating yield curve...");
-    auto estimates = preseq::extrapolate_once(cfa, counts_hist);
+    auto estimates = libpreseq::extrapolate_once(cfa, counts_hist);
     if (estimates.empty())
       throw std::runtime_error("single estimate failed; run in full mode");
     auto points = get_points(std::ssize(estimates), step_size);
@@ -234,7 +234,7 @@ sufficiently deep or duplicates removed)""";
       std::println("estimating confidence intervals...");
     }
     auto [medians, low_ci, high_ci] =
-      preseq::extrapolate_medians_with_ci(cfa, counts_hist);
+      libpreseq::extrapolate_medians_with_ci(cfa, counts_hist);
     auto points = get_points(std::ssize(medians), step_size);
     points.insert(std::cbegin(points), 0.0);
     medians.insert(std::cbegin(medians), 0.0);

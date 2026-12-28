@@ -10,6 +10,7 @@ of Tim Daley.
 #include "cli_common.hpp"
 #include "file_format.hpp"
 #include "load_data_for_complexity.hpp"
+#include "moment_sequence.hpp"
 
 #include <libpreseq.hpp>
 
@@ -196,7 +197,7 @@ bound_pop_main(const std::span<char *> args) -> int {
   }
   else {
     // do samples
-    auto resampler = preseq::hist_resampler(counts_hist, rng_seed);
+    auto resampler = libpreseq::hist_resampler(counts_hist, rng_seed);
     std::vector<double> quad_estimates;
     for (auto i = 0U; i < n_samples; ++i) {
       const auto sampled_hist = resampler.resample();
