@@ -7,7 +7,7 @@ outdir=c_curve_bed_out
 if [[ -e "${infile}" ]]; then
     mkdir -p ${outdir}
     ${prog} c_curve --step 1000 -o ${outdir}/out.txt ${infile}
-    x=$(md5sum --ignore-missing -c test/md5sum.txt | \
+    x=$(md5sum --ignore-missing -c tests/md5sum.txt | \
             grep "${outdir}" | \
             grep -c "OK$")
     if [[ "${x}" != "1" ]]; then
