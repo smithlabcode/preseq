@@ -74,6 +74,7 @@ set(app_names
 set(obj_names
   ${app_names}
   load_data_for_complexity
+  moment_sequence
   cli_common
   common
   file_format
@@ -92,10 +93,7 @@ endforeach()
 add_executable(preseq src/preseq.cpp)
 target_include_directories(preseq PUBLIC ${CMAKE_BINARY_DIR}) # for config.h
 target_link_libraries(preseq PUBLIC
-  common
-  file_format
-  load_data_for_complexity
-  cli_common
+  ${obj_names}
   ${app_names}
   libpreseq::libpreseq_static
   json
