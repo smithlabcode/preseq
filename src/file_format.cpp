@@ -62,12 +62,15 @@ get_file_format_impl(const std::string &filename)
     else {
       if (iss >> remainder) {
         // Only check remaining columns if they exist
-        std::istringstream iss_remainder(remainder);
-        bed_ok = bed_ok && (iss_remainder >> name >> score >> strand_str) &&
+        std::istringstream iss_full(line);
+        bed_ok = bed_ok &&
+                 (iss_full >> chrom_name >> bed_start >> bed_stop >> name >>
+                  score >> strand_str) &&
                  (strand_str[0] == '+' || strand_str[0] == '-');
       }
     }
   }
+
   if (bed_ok)
     return {preseq::file_format::bed, "BED (not all tab separated)"};
   if (counts_histogram_ok)
