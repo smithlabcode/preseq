@@ -3,7 +3,7 @@
 
 prog=./preseq
 infile=data/SRR1301329_1M_hist.txt
-outdir=bound_pop_hist_out
+outdir=bound_pop_hist_out_$(uname)
 if [[ -e "${infile}" ]]; then
     mkdir -p ${outdir}
     ${prog} bound_pop --seed 0 -o ${outdir}/out.txt ${infile}
